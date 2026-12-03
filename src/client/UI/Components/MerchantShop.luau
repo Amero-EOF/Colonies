@@ -19,6 +19,18 @@ const source = vide.source
 
 type Offer = MerchantData.Offer
 
+-- Which trader the shop is for (the travelling merchant when nil). Present and World are
+-- called inside the shop's scope.
+export type ShopConfig = {
+	Name: string,
+	Offers: { Offer },
+	BuyRemote: string,
+	-- Makes the "trader is here" source
+	Present: () -> () -> boolean,
+	-- Builds the trader's world object while present; onTrade opens/closes the shop
+	World: (onTrade: (open: boolean) -> ()) -> Instance,
+}
+
 const TEXT_COLOR = Color3.new(1, 1, 1)
 const MUTED_COLOR = Color3.fromRGB(180, 180, 180)
 const PRICE_COLOR = Color3.fromRGB(215, 170, 60)
@@ -35,24 +47,36 @@ end
 
 -- The travelling merchant (drawn in the world while he's visiting) and his shop panel,
 -- opened from his "Trade" prompt
-local function MerchantShop()
+local function getMerchantConfig(): ShopConfig
+	return {
+		Name = MerchantData.NAME,
+		Offers = MerchantData.OFFERS,
+		BuyRemote = "BuyFromMerchant",
+		Present = function()
+			local leavesAt = attributeSource(MerchantData.ATTRIBUTE)
+			return function(): boolean
+				local value = leavesAt()
+				return typeof(value) == "number" and value > 0
+			end
+		end,
+		World = function(onTrade)
+			return MerchantNpc({ OnTrade = onTrade })
+		end,
+	}
+end
+
+local function MerchantShop(config: ShopConfig?)
+	local shop = config or getMerchantConfig()
 	local open = source(false)
 	local status = source("")
-	local leavesAt = attributeSource(MerchantData.ATTRIBUTE)
+	local present = shop.Present()
 	local busy = false
-
-	local present = function(): boolean
-		local value = leavesAt()
-		return typeof(value) == "number" and value > 0
-	end
 
 	-- His rig lives in workspace, so it isn't a child of the ScreenGui
 	show(present, function()
-		return MerchantNpc({
-			OnTrade = function(isOpen: boolean)
-				open(isOpen)
-			end,
-		})
+		return shop.World(function(isOpen: boolean)
+			open(isOpen)
+		end)
 	end)
 
 	-- Closed when he leaves, so it doesn't pop open on his next visit
@@ -70,11 +94,11 @@ local function MerchantShop()
 		status("...")
 		task.spawn(function()
 			local ok, result = pcall(function(): string
-				local _, message = Net:Invoke("BuyFromMerchant", offer.Id)
+				local _, message = Net:Invoke(shop.BuyRemote, offer.Id)
 				return tostring(message)
 			end)
 			busy = false
-			status(if ok then result else "Couldn't reach the merchant")
+			status(if ok then result else `Couldn't reach the {shop.Name}`)
 		end)
 	end
 
@@ -145,7 +169,7 @@ local function MerchantShop()
 
 	local function offerCards()
 		local cards = {}
-		for i, offer in MerchantData.OFFERS do
+		for i, offer in shop.Offers do
 			table.insert(cards, offerCard(offer, i))
 		end
 		return cards
@@ -185,7 +209,7 @@ local function MerchantShop()
 				TextColor3 = TEXT_COLOR,
 				TextSize = 20,
 				Font = Enum.Font.GothamMedium,
-				Text = MerchantData.NAME,
+				Text = shop.Name,
 			}),
 
 			create("Frame")({

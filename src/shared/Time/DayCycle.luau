@@ -6,9 +6,9 @@
 
 -- Speeds up time: shortens the day and night and speeds up colonists to match (1 = normal).
 -- A constant, since changing it at runtime would jump the clock.
-const TIME_SCALE = 5
--- Seconds of daytime and night at TIME_SCALE 1
-const BASE_DAYTIME_LENGTH = 600
+const TIME_SCALE = 1
+-- Seconds of daytime and night at TIME_SCALE 1 (576 + 144 = 12 minute full day)
+const BASE_DAYTIME_LENGTH = 576
 const BASE_NIGHT_LENGTH = BASE_DAYTIME_LENGTH * 0.25
 -- Clock hour at server time 0 (must be daytime)
 const START_HOUR = 8
@@ -52,6 +52,11 @@ end
 -- A speed (studs/second at TIME_SCALE 1) scaled with time, so walks take the same in-game time
 function DayCycle.Speed(baseSpeed: number): number
 	return baseSpeed * TIME_SCALE
+end
+
+-- A duration (seconds at TIME_SCALE 1) scaled with time, so actions take the same in-game time
+function DayCycle.Duration(baseSeconds: number): number
+	return baseSeconds / TIME_SCALE
 end
 
 -- In-game hours since the first morning (NIGHT_END of day 0)

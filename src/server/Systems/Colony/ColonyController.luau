@@ -20,6 +20,8 @@ const BuildingPlacement = require(Shared.Buildings.BuildingPlacement)
 const BuildingUnlocks = require(Shared.Buildings.BuildingUnlocks)
 const ColonyDataConfig = require(Shared.Colony.ColonyData)
 const ColonyTypes = require(Shared.Colony.ColonyTypes)
+const Currency = require(Shared.Currency.Currency)
+const LogisticsData = require(Shared.Colony.LogisticsData)
 const BagMoves = require(Shared.Inventory.BagMoves)
 const InventoryTypes = require(Shared.Inventory.InventoryTypes)
 const ItemsList = require(Shared.Inventory.ItemsList)
@@ -28,6 +30,8 @@ const YardData = require(Shared.Yard.YardData)
 const PlotData = require(Shared.Plot.PlotData)
 const SpireData = require(Shared.Spire.SpireData)
 const Bag = require(Systems.Inventory.Components.Bag)
+const Equipment = require(Systems.Equipment.Components.Equipment)
+const EquipmentController = require(Systems.Equipment.EquipmentController)
 const Inventory = require(Systems.Inventory.Components.Inventory)
 const InventoryController = require(Systems.Inventory.InventoryController)
 const ToolController = require(Systems.Tools.ToolController)
@@ -53,8 +57,11 @@ const PROFILE_TEMPLATE: ColonyData = {
 	-- building is the Builder's Hut, then the Town Hall (BuildingUnlocks.IsUnlocked).
 	Buildings = {},
 	Inventory = Inventory.new(),
+	-- Armor the player wears (EquipmentData.ARMOR_SLOTS)
+	Equipment = Equipment.NewPlayer(),
 	Storage = Bag.new(storageItem),
 	HutStorage = {},
+	PrivateStorage = {},
 	Fields = {},
 	Yards = {},
 	Events = {},
@@ -68,6 +75,8 @@ const PROFILE_TEMPLATE: ColonyData = {
 	Merchant = { NextArrival = 0, LeavesAt = 0 },
 	Mail = {},
 	NextMailId = 1,
+	Professions = {},
+	Coins = 0,
 }
 
 -- Buildings every colony starts with already placed (they can still be moved)
@@ -91,6 +100,8 @@ const ColonyStore = if RunService:IsStudio() then RealStore.Mock else RealStore
 const ColonyController = {}
 
 const colonies: { [Player]: Colony } = {}
+-- Testing: players whose work orders finish the moment they're ordered, at no cost (`instabuild`)
+const instaBuild: { [Player]: true } = {}
 local started = false
 
 local function isFiniteNumber(value: unknown): boolean
@@ -141,14 +152,36 @@ local function getState(data: ColonyData)
 		Name = data.Name,
 		Buildings = data.Buildings,
 		Inventory = data.Inventory,
+		Equipment = data.Equipment,
 		Storage = data.Storage,
 		HutStorage = data.HutStorage,
+		PrivateStorage = data.PrivateStorage,
 		Fields = data.Fields,
 		Yards = data.Yards,
 		Events = data.Events,
 		WorkOrders = data.WorkOrders,
 		Mail = data.Mail,
+		PreferredFood = data.PreferredFood,
+		Professions = data.Professions,
 	}
+end
+
+-- Gives every built PrivateStorage building (Royal Vault) its bag. Never part of HutStorage or
+-- Storage, so colonist jobs, couriers, work orders and food lookups can't reach it.
+local function ensurePrivateStorage(data: ColonyData)
+	for _, saved in data.Buildings do
+		local privateStorage = BuildingData[saved.Id].Components.PrivateStorage
+		if
+			privateStorage
+			and BuildingUnlocks.IsBuilt(saved.Id, saved.Level)
+			and not data.PrivateStorage[saved.Id]
+		then
+			local item = ItemsList.GetItemByItemType(privateStorage.BagItem)
+			if item then
+				data.PrivateStorage[saved.Id] = Bag.new(item)
+			end
+		end
+	end
 end
 
 -- Gives every built worker building with a WorkerStorage component its bag
@@ -165,6 +198,26 @@ local function ensureHutStorage(data: ColonyData)
 				data.HutStorage[saved.Id] = Bag.new(item)
 			end
 		end
+	end
+	ensurePrivateStorage(data)
+end
+
+-- Colony storage holds the Town Hall's slots plus those of the Warehouse's racks
+local function ensureStorageSize(data: ColonyData)
+	local level = BuildingUnlocks.GetLevel(data.Buildings, "Warehouse")
+	-- What no longer fits (Warehouse removed) is mailed back
+	local lost = Bag.SetSlots(data.Storage, LogisticsData.GetStorageSlots(level))
+	if #lost > 0 then
+		local items = {}
+		for _, stack in lost do
+			table.insert(items, { UniqueID = stack.UniqueID, Quantity = stack.Quantity })
+		end
+		Mailbox.Send(data, {
+			From = "Lost & Found",
+			Title = "Storage too small",
+			Body = "These no longer fit in your colony storage.",
+			Items = items,
+		})
 	end
 end
 
@@ -199,11 +252,13 @@ local function sync(colony: Colony)
 
 	Net:RemoteEvent("ColonyState"):FireClient(player, getState(data))
 	-- Held items (Work Scroll, shovel...) follow what the backpack holds
-	ToolController.SyncItems(player, InventoryController.GetBackpack(data))
+	ToolController.SyncItems(player, InventoryController.GetBackpack(data), data.Equipment)
+	EquipmentController.SyncPlayer(player, data.Equipment)
 
 	local townHall = getSaved(data, "TownHall")
 	player:SetAttribute("TownHallLevel", getTownHallLevel(data))
 	player:SetAttribute("TownHallPlaced", townHall ~= nil and townHall.Placement ~= nil)
+	player:SetAttribute("Coins", data.Coins)
 end
 
 -- Stacks a bag can't hold (lost slots, doubled slots, overfull stacks) go to the mailbox
@@ -213,9 +268,16 @@ local function rescueGlitchedItems(data: ColonyData)
 	if backpack then
 		bags.Backpack = backpack
 	end
+	if data.Equipment then
+		bags.Equipment = data.Equipment
+	end
 	for id, bag in data.HutStorage do
 		local info = BuildingData[id :: any]
 		bags[if info then `{info.Name} storage` else `{id} storage`] = bag
+	end
+	for id, bag in data.PrivateStorage do
+		local info = BuildingData[id :: any]
+		bags[if info then info.Name else id] = bag
 	end
 
 	local items = {}
@@ -272,6 +334,16 @@ local function migrateTownHall(data: ColonyData)
 	end
 end
 
+-- Fills in missing profession fields; never touches saved values
+local function migrateProfessions(data: ColonyData)
+	data.Professions = data.Professions or {}
+	for _, progress in data.Professions do
+		progress.Level = progress.Level or 1
+		progress.Xp = progress.Xp or 0
+		progress.Research = progress.Research or {}
+	end
+end
+
 -- Fills in anything older saves are missing
 local function migrate(data: ColonyData)
 	local old = data :: any
@@ -298,12 +370,16 @@ local function migrate(data: ColonyData)
 	end
 
 	WorkOrders.Migrate(data)
+	data.PrivateStorage = data.PrivateStorage or {}
 	ensureHutStorage(data)
+	ensureStorageSize(data)
 	data.Fields = data.Fields or {}
 	ensureFields(data)
 	data.Yards = data.Yards or {}
 	ensureYards(data)
 	Mailbox.Migrate(data)
+	migrateProfessions(data)
+	data.Coins = Currency.Sanitize(data.Coins or 0)
 	rescueGlitchedItems(data)
 end
 
@@ -351,7 +427,19 @@ local function onPlaceBuilding(
 			return false
 		end
 		local builderHutLevel = BuildingUnlocks.GetLevel(data.Buildings, "BuilderHut")
-		if not BuildingUnlocks.IsUnlocked(info.Id, getTownHallLevel(data), builderHutLevel) then
+		local benchLevel = BuildingUnlocks.GetLevel(data.Buildings, "Workshop")
+		if
+			not BuildingUnlocks.IsUnlocked(
+				info.Id,
+				getTownHallLevel(data),
+				builderHutLevel,
+				benchLevel
+			)
+		then
+			return false
+		end
+		-- One-off buildings (Limit) can't be placed again
+		if BuildingUnlocks.IsAtLimit(data.Buildings, info.Id) then
 			return false
 		end
 		saved = { Id = info.Id, Level = 1 }
@@ -401,15 +489,18 @@ local function onPlaceBuilding(
 		end
 	end
 
+	local newOrder: ColonyTypes.WorkOrder? = nil
 	if isNew then
 		local info = BuildingData[saved.Id]
 		-- New buildings start as construction sites. The Builder's Hut is built by its own
-		-- Builder, using materials the player hands to him directly.
-		saved.Level = 0
+		-- Builder, using materials the player hands to him directly. The Crafting Bench comes
+		-- before any builder, so it's ready at once.
+		saved.Level = if saved.Id == "Workshop" then 1 else 0
 		table.insert(data.Buildings, saved)
 		if saved.Level == 0 then
 			local order = WorkOrders.CreateBuild(data, saved.Id)
 			ColonyLog.Add(data, `Work order #{order.Id}: build the {info.Name}`)
+			newOrder = order
 		end
 		ensureHutStorage(data)
 		ensureFields(data)
@@ -419,10 +510,38 @@ local function onPlaceBuilding(
 		ColonyLog.Add(data, `Placed the {BuildingData[saved.Id].Name}`)
 	end
 	saved.Placement = placement
-	ejectFromBuilding(player, saved, placement)
+	-- Completed after placing, so a level that grows to one side moves its placement too
+	if newOrder and instaBuild[player] then
+		ColonyController.CompleteWorkOrder(player, newOrder.Id)
+	end
+	ejectFromBuilding(player, saved, saved.Placement or placement)
 	sync(colony)
 
 	return true
+end
+
+-- Sets the food colonists eat first (nil = none). Needs a built Granary.
+local function onSetPreferredFood(player: Player, itemId: unknown)
+	local colony = colonies[player]
+	if not colony then
+		return
+	end
+	local data: ColonyData = colony.Profile.Data
+	local granary = getSaved(data, "Granary")
+	if not granary or not BuildingUnlocks.IsBuilt(granary.Id, granary.Level) then
+		return
+	end
+	if itemId ~= nil and not table.find(ItemsList.GetFoodIds(), itemId :: any) then
+		return
+	end
+	local food = itemId :: number?
+	if data.PreferredFood == food then
+		return
+	end
+	data.PreferredFood = food
+	local name = food and ItemsList.GetDisplayName(food)
+	ColonyLog.Add(data, if name then `Preferred food set to {name}` else "Preferred food cleared")
+	sync(colony)
 end
 
 -- Testing only: free upgrade, no resources yet. Queues a work order for the Builder.
@@ -468,6 +587,10 @@ local function onUpgradeBuilding(player: Player, id: unknown)
 	local order = WorkOrders.CreateUpgrade(data, saved.Id, saved.Level + 1)
 	local name = BuildingData[saved.Id].Name
 	ColonyLog.Add(data, `Work order #{order.Id}: upgrade the {name} to level {order.TargetLevel}`)
+	if instaBuild[player] then
+		ColonyController.CompleteWorkOrder(player, order.Id)
+		return
+	end
 	sync(colony)
 end
 
@@ -554,7 +677,7 @@ end
 local function getStorageHint(townHallBuilt: boolean): string
 	return if townHallBuilt
 		then "Stand next to your Town Hall or Warehouse"
-		else "Stand next to your Spire (colony storage is there until the Town Hall is built)"
+		else "Build your Town Hall to get colony storage"
 end
 
 -- True when the player stands within reach of one of their placed buildings
@@ -579,10 +702,11 @@ local function onDeposit(player: Player, target: unknown): (boolean, string)
 
 	local data: ColonyData = colony.Profile.Data
 
-	-- Delivering to a worker building's own storage (e.g. Builder's Hut materials)
+	-- Delivering to a worker building's own storage (e.g. Builder's Hut materials) or the
+	-- player's Royal Vault
 	if typeof(target) == "string" then
 		local saved = getSaved(data, target)
-		local bag = data.HutStorage[target]
+		local bag = data.HutStorage[target] or data.PrivateStorage[target]
 		local backpack = InventoryController.GetBackpack(data)
 		if
 			not saved
@@ -635,6 +759,12 @@ local function resolveBackpack(player: Player): (InventoryTypes.Bag?, string)
 	return backpack, if backpack then "" else "Colony not loaded"
 end
 
+local function resolveEquipment(player: Player): (InventoryTypes.Bag?, string)
+	local colony = colonies[player]
+	local equipment = colony and colony.Profile.Data.Equipment
+	return equipment, if equipment then "" else "Colony not loaded"
+end
+
 local function resolveStorage(player: Player): (InventoryTypes.Bag?, string)
 	local colony = colonies[player]
 	if not colony then
@@ -658,6 +788,24 @@ local function resolveHutStorage(player: Player, id: string?): (InventoryTypes.B
 	local data: ColonyData = colony.Profile.Data
 	local saved = getSaved(data, id)
 	local bag = data.HutStorage[id]
+	if not saved or not bag or not BuildingUnlocks.IsBuilt(saved.Id, saved.Level) then
+		return nil, "That building has no storage"
+	end
+	if not isNear(player, saved) then
+		return nil, `Stand next to your {BuildingData[saved.Id].Name}`
+	end
+	return bag, ""
+end
+
+-- The Royal Vault: only its owner, standing next to it, ever reads or writes it
+local function resolvePrivateStorage(player: Player, id: string?): (InventoryTypes.Bag?, string)
+	local colony = colonies[player]
+	if not colony or not id then
+		return nil, "That building has no storage"
+	end
+	local data: ColonyData = colony.Profile.Data
+	local saved = getSaved(data, id)
+	local bag = data.PrivateStorage[id]
 	if not saved or not bag or not BuildingUnlocks.IsBuilt(saved.Id, saved.Level) then
 		return nil, "That building has no storage"
 	end
@@ -746,6 +894,7 @@ end
 
 local function onPlayerRemoving(player: Player)
 	local colony = colonies[player]
+	instaBuild[player] = nil
 	if colony then
 		colonies[player] = nil
 		colony.Profile:EndSession()
@@ -756,6 +905,36 @@ end
 function ColonyController.GetData(player: Player): ColonyData?
 	local colony = colonies[player]
 	return colony and colony.Profile.Data
+end
+
+-- The player's money in copper (0 until their profile loads)
+function ColonyController.GetCoins(player: Player): number
+	local data = ColonyController.GetData(player)
+	return if data then data.Coins else 0
+end
+
+-- Sets the player's money (whole copper, never below 0); false if their profile isn't loaded
+function ColonyController.SetCoins(player: Player, total: number): boolean
+	local data = ColonyController.GetData(player)
+	if not data then
+		return false
+	end
+	data.Coins = Currency.Sanitize(total)
+	player:SetAttribute("Coins", data.Coins)
+	return true
+end
+
+-- Adds (or with a negative amount, spends) copper; false and unchanged if it can't afford it
+function ColonyController.AddCoins(player: Player, amount: number): boolean
+	local data = ColonyController.GetData(player)
+	if not data or amount ~= amount or math.abs(amount) == math.huge then
+		return false
+	end
+	local total = data.Coins + math.floor(amount)
+	if total < 0 then
+		return false
+	end
+	return ColonyController.SetCoins(player, total)
 end
 
 -- The player's saved building with this id
@@ -798,12 +977,39 @@ function ColonyController.CompleteWorkOrder(player: Player, orderId: number)
 	WorkOrders.Remove(data, orderId)
 	local milestone = completeWorkOrder(data, order)
 	ensureHutStorage(data)
+	ensureStorageSize(data)
 	ensureFields(data)
 	ensureYards(data)
 	ColonyController.Sync(player)
 	if milestone then
 		Notifications.Send(player, "ColonyEvent", milestone)
 	end
+end
+
+-- Testing: turns instant, free building on or off for a player. Turning it on also finishes
+-- every pending work order. Returns how many orders were finished.
+function ColonyController.SetInstaBuild(player: Player, enabled: boolean): number
+	if enabled then
+		instaBuild[player] = true
+	else
+		instaBuild[player] = nil
+	end
+	local data = ColonyController.GetData(player)
+	if not enabled or not data then
+		return 0
+	end
+	local ids = {}
+	for _, order in data.WorkOrders do
+		table.insert(ids, order.Id)
+	end
+	for _, id in ids do
+		ColonyController.CompleteWorkOrder(player, id)
+	end
+	return #ids
+end
+
+function ColonyController.IsInstaBuild(player: Player): boolean
+	return instaBuild[player] == true
 end
 
 -- Players whose colony has loaded
@@ -849,6 +1055,7 @@ function ColonyController.Start()
 	Net:Handle("PlaceBuilding", onPlaceBuilding)
 	Net:Handle("Deposit", onDeposit)
 	Net:Connect("UpgradeBuilding", onUpgradeBuilding)
+	Net:Connect("SetPreferredFood", onSetPreferredFood)
 	Net:Handle("SetColonyName", onSetColonyName)
 
 	InventoryController.RegisterBag(
@@ -859,7 +1066,14 @@ function ColonyController.Start()
 		BagMoves.STORAGE,
 		{ Resolve = resolveStorage, Sync = syncPlayer }
 	)
+	InventoryController.RegisterBag(
+		BagMoves.EQUIPMENT,
+		{ Resolve = resolveEquipment, Sync = syncPlayer }
+	)
 	InventoryController.RegisterBag("Hut", { Resolve = resolveHutStorage, Sync = syncPlayer })
+	-- Armor worn down by damage
+	EquipmentController.OnChanged(ColonyController.Sync)
+	InventoryController.RegisterBag("Vault", { Resolve = resolvePrivateStorage, Sync = syncPlayer })
 
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(onPlayerRemoving)

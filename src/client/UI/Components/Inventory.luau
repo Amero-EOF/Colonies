@@ -7,13 +7,15 @@ const Packages = ReplicatedStorage.Packages
 const Shared = ReplicatedStorage.Shared
 
 const vide = require(Packages.vide)
+const Net = require(Packages.Net)
 const BagMoves = require(Shared.Inventory.BagMoves)
+const ItemsList = require(Shared.Inventory.ItemsList)
+const EquipmentData = require(Shared.Equipment.EquipmentData)
 const InventoryTypes = require(Shared.Inventory.InventoryTypes)
 const ColonyStore = require(script.Parent.Parent.Parent.Colony.ColonyStore)
 const BagGrid = require(script.Parent.BagGrid)
 
 const create = vide.create
-const source = vide.source
 const spring = vide.spring
 const cleanup = vide.cleanup
 
@@ -27,10 +29,10 @@ const BUTTON_SIZE = Vector2.new(200, 40)
 -- Gap between the bag and the storage panel when both are open side by side
 const SIDE_GAP = 8
 
--- Inventory button in the bottom right; the bag panel grows out of it to the screen centre.
+-- Bag panel (B or the hotbar's Inventory button); it grows out of the bottom right to the screen centre.
 -- It also opens beside the storage panel so items can be moved between the two.
 local function Inventory()
-	local open = source(false)
+	local open = ColonyStore.InventoryOpen
 	local shown = function(): boolean
 		return open() or ColonyStore.StorageOpen()
 	end
@@ -122,26 +124,39 @@ local function Inventory()
 				Ref = function(): string?
 					return BagMoves.BACKPACK
 				end,
+				-- No hotbar: double-click a Work Scroll, compass or shovel to hold it
+				OnUse = function(slot: number)
+					local bag = backpack()
+					const items: { InventoryTypes.ItemStack } = if bag then bag.Items else {}
+					for _, stack in items do
+						if stack.Slot == slot and ItemsList.IsHoldable(stack.UniqueID) then
+							Net:RemoteEvent("ToggleHeld")
+								:FireServer(ItemsList.GetItemName(stack.UniqueID))
+						end
+					end
+				end,
 			}),
-		}),
 
-		create("TextButton")({
-			Name = "InventoryButton",
-			AnchorPoint = Vector2.new(1, 1),
-			Position = UDim2.new(1, -MARGIN, 1, -MARGIN),
-			Size = UDim2.fromOffset(BUTTON_SIZE.X, BUTTON_SIZE.Y),
-			BackgroundColor3 = Color3.fromRGB(45, 70, 45),
-			TextColor3 = TEXT_COLOR,
-			TextSize = 18,
-			Text = function()
-				return `Inventory (B) {usedSlots()}`
-			end,
+			create("TextLabel")({
+				LayoutOrder = 3,
+				Size = UDim2.new(1, 0, 0, 22),
+				BackgroundTransparency = 1,
+				TextColor3 = TEXT_COLOR,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextSize = 18,
+				Text = "Armor & Sword",
+			}),
 
-			Activated = function()
-				open(not open())
-			end,
-
-			create("UICorner")({}),
+			BagGrid.BagGrid({
+				Name = "Equipment",
+				LayoutOrder = 4,
+				Columns = #EquipmentData.PLAYER_SLOT_NAMES,
+				Bag = ColonyStore.Equipment,
+				Placeholders = EquipmentData.PLAYER_SLOT_NAMES,
+				Ref = function(): string?
+					return BagMoves.EQUIPMENT
+				end,
+			}),
 		}),
 	}
 end

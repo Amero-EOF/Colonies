@@ -4,6 +4,7 @@ const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Shared = ReplicatedStorage.Shared
 const Packages = ReplicatedStorage.Packages
 
+const EquipmentData = require(Shared.Equipment.EquipmentData)
 const InventoryTypes = require(Shared.Inventory.InventoryTypes)
 const TableUtil = require(Packages.TableUtil)
 
@@ -96,6 +97,15 @@ const items: { Item } = {
 		MaxStack = 1,
 		Category = "Tool",
 	},
+	-- Sold by the travelling merchant; held from the hotbar to find which storages have an item
+	{
+		UniqueID = 42,
+		ItemType = "ItemCompass",
+		Metadata = { DisplayName = "Item Compass", Holdable = true },
+		Stackable = false,
+		MaxStack = 1,
+		Category = "Tool",
+	},
 	-- Weapon against raiders (RaidData): held from the hotbar, click a raider to strike it
 	{
 		UniqueID = 30,
@@ -139,11 +149,12 @@ const items: { Item } = {
 		MaxStack = MAX_STACK,
 		Category = "Seed",
 	},
-	-- Crops the Farmer harvests; Carrot and Potato are also eaten like Food
+	-- Crops the Farmer harvests, also eaten like Food. Wheat: fastest to grow, least filling, no
+	-- boost; Carrot fills more (+2% speed); Potato fills most (+3% speed)
 	{
 		UniqueID = 15,
 		ItemType = "Wheat",
-		Metadata = {},
+		Metadata = { Edible = true, Saturation = 2, SpeedBoost = 0 },
 		Stackable = true,
 		MaxStack = MAX_STACK,
 		Category = "Crop",
@@ -151,7 +162,7 @@ const items: { Item } = {
 	{
 		UniqueID = 16,
 		ItemType = "Carrot",
-		Metadata = { Edible = true },
+		Metadata = { Edible = true, Saturation = 3, SpeedBoost = 0.02 },
 		Stackable = true,
 		MaxStack = MAX_STACK,
 		Category = "Crop",
@@ -159,7 +170,7 @@ const items: { Item } = {
 	{
 		UniqueID = 17,
 		ItemType = "Potato",
-		Metadata = { Edible = true },
+		Metadata = { Edible = true, Saturation = 4, SpeedBoost = 0.03 },
 		Stackable = true,
 		MaxStack = MAX_STACK,
 		Category = "Crop",
@@ -189,7 +200,138 @@ const items: { Item } = {
 		MaxStack = 1,
 		Category = { "Bag" },
 	},
+	-- Fish the Fisher catches (FishData); colonists eat them like Food
+	{
+		UniqueID = 43,
+		ItemType = "Salmon",
+		Metadata = { Edible = true },
+		Stackable = true,
+		MaxStack = MAX_STACK,
+		Category = "Fish",
+	},
+	{
+		UniqueID = 44,
+		ItemType = "Pike",
+		Metadata = { Edible = true },
+		Stackable = true,
+		MaxStack = MAX_STACK,
+		Category = "Fish",
+	},
+	{
+		UniqueID = 45,
+		ItemType = "Bass",
+		Metadata = { Edible = true },
+		Stackable = true,
+		MaxStack = MAX_STACK,
+		Category = "Fish",
+	},
+	{
+		UniqueID = 46,
+		ItemType = "FisherHutStorage",
+		Metadata = { isBag = true },
+		Stackable = false,
+		MaxStack = 1,
+		Category = { "Bag" },
+	},
+	-- The Royal Vault's bag (PrivateStorage): only the player uses it
+	{
+		UniqueID = 47,
+		ItemType = "VaultStorage",
+		Metadata = { isBag = true },
+		Stackable = false,
+		MaxStack = 1,
+		Category = { "Bag" },
+	},
+	-- Research scrolls (ProfessionData ScrollItem): super rare, found in chests; used from the Professions tab
+	{
+		UniqueID = 20,
+		ItemType = "FishingResearchScroll",
+		Metadata = { DisplayName = "Fishing Research Scroll", Rarity = "Super Rare" },
+		Stackable = true,
+		MaxStack = 16,
+		Category = "Scroll",
+	},
+	{
+		UniqueID = 21,
+		ItemType = "HerbalismResearchScroll",
+		Metadata = { DisplayName = "Herbalism Research Scroll", Rarity = "Super Rare" },
+		Stackable = true,
+		MaxStack = 16,
+		Category = "Scroll",
+	},
+	{
+		UniqueID = 22,
+		ItemType = "SmithingResearchScroll",
+		Metadata = { DisplayName = "Smithing Research Scroll", Rarity = "Super Rare" },
+		Stackable = true,
+		MaxStack = 16,
+		Category = "Scroll",
+	},
+	{
+		UniqueID = 23,
+		ItemType = "LockpickingResearchScroll",
+		Metadata = { DisplayName = "Lockpicking Research Scroll", Rarity = "Super Rare" },
+		Stackable = true,
+		MaxStack = 16,
+		Category = "Scroll",
+	},
+	-- Sold by the travelling merchant; removes a profession and its progress (Professions tab)
+	{
+		UniqueID = 24,
+		ItemType = "UnlearnScroll",
+		Metadata = { DisplayName = "Unlearn Scroll" },
+		Stackable = true,
+		MaxStack = 16,
+		Category = "Scroll",
+	},
 }
+
+-- Tools, armor, their materials and equipment bags, all from EquipmentData
+for _, bag in { EquipmentData.PLAYER_BAG, EquipmentData.COLONIST_BAG } do
+	table.insert(items, {
+		UniqueID = bag.UniqueID,
+		ItemType = bag.ItemType,
+		Metadata = { isBag = true },
+		Stackable = false,
+		MaxStack = 1,
+		Category = { "Bag" },
+	})
+end
+for _, material in EquipmentData.MATERIALS do
+	table.insert(items, {
+		UniqueID = material.UniqueID,
+		ItemType = material.ItemType,
+		Metadata = { DisplayName = material.DisplayName },
+		Stackable = true,
+		MaxStack = MAX_STACK,
+		Category = "Resource",
+	})
+end
+for _, itemType in EquipmentData.ORDER do
+	local tool = EquipmentData.GetTool(itemType)
+	local armor = EquipmentData.GetArmor(itemType)
+	if tool then
+		table.insert(items, {
+			UniqueID = tool.UniqueID,
+			ItemType = itemType,
+			-- Kept in the backpack to gather (swords go in the sword slot); a colonist works faster
+			-- with his job's one equipped
+			Metadata = { DisplayName = tool.DisplayName, Holdable = true, Damage = tool.Damage },
+			Stackable = false,
+			MaxStack = 1,
+			Category = "Tool",
+		})
+	elseif armor then
+		table.insert(items, {
+			UniqueID = armor.UniqueID,
+			ItemType = itemType,
+			Metadata = { DisplayName = armor.DisplayName },
+			Stackable = false,
+			MaxStack = 1,
+			Category = "Armor",
+		})
+	end
+end
 
 local function find(uniqueID: number): Item?
 	for _, item in items do

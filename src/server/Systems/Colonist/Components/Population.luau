@@ -11,9 +11,12 @@ const BuildingTypes = require(Shared.Buildings.BuildingTypes)
 const ColonistData = require(Shared.Colonist.ColonistData)
 const ColonistTypes = require(Shared.Colonist.ColonistTypes)
 const ColonyTypes = require(Shared.Colony.ColonyTypes)
+const HairData = require(Shared.Colonist.HairData)
 const ItemsList = require(Shared.Inventory.ItemsList)
 const JobData = require(Shared.Colonist.JobData)
+const LogisticsData = require(Shared.Colony.LogisticsData)
 const Bag = require(Systems.Inventory.Components.Bag)
+const Equipment = require(Systems.Equipment.Components.Equipment)
 const Mailbox = require(Systems.Colony.Components.Mailbox)
 
 type BuildingId = BuildingTypes.BuildingId
@@ -27,8 +30,11 @@ assert(packItem, "ColonistPack item missing")
 -- Who lives where, who works where, and families. Plain functions over ColonyData.
 const Population = {}
 
--- Colonies start with this many colonists, and may always grow to it even without beds
-Population.STARTING_COLONISTS = 4
+-- Colonies start with this many colonists, and are topped back up to it even without beds
+Population.STARTING_COLONISTS = 1
+-- Building the Town Hall brings this many more; from then on the colony is topped back up to
+-- STARTING_COLONISTS + TOWN_HALL_COLONISTS. Past that it only grows by births.
+Population.TOWN_HALL_COLONISTS = 3
 
 local function pick<T>(list: { T }, random: Random): T
 	return list[random:NextInteger(1, #list)]
@@ -87,18 +93,15 @@ function Population.Create(
 		if gender == "Male" then ColonistData.MALE_NAMES else ColonistData.FEMALE_NAMES,
 		random
 	)
-	local father = nil
-	for _, parent in parentList do
-		if parent.Gender == "Male" then
-			father = parent
-		end
-	end
-	local surname = getSurname(data, father or parentList[1]) or pick(ColonistData.SURNAMES, random)
+	-- Gender only picks names and hair; the first parent passes on the surname
+	local surname = getSurname(data, parentList[1]) or pick(ColonistData.SURNAMES, random)
 
 	local colonist: Colonist = {
 		Id = data.NextColonistId,
 		Name = `{first} {surname}`,
 		Gender = gender,
+		HairStyle = HairData.RollStyle(gender, random),
+		HairColor = HairData.RollColor(random),
 		Age = if #parentList > 0 then "Child" else "Adult",
 		BornDay = day,
 		Health = ColonistData.MAX_HEALTH,
@@ -108,6 +111,7 @@ function Population.Create(
 		Family = { Parents = {}, Children = {} },
 		Modifiers = {},
 		Carried = Bag.new(packItem :: any),
+		Equipment = Equipment.NewColonist(),
 		Relationship = ColonistData.DEFAULT_RELATIONSHIP,
 	}
 	data.NextColonistId += 1
@@ -124,10 +128,19 @@ end
 
 -- Fills in fields older saves are missing
 function Population.Migrate(data: ColonyData)
+	local random = Random.new()
 	for _, colonist in data.Colonists do
+		-- Saves from before hair
+		if not HairData.IsStyleFor(colonist.HairStyle or "", colonist.Gender) then
+			colonist.HairStyle = HairData.RollStyle(colonist.Gender, random)
+		end
+		if not HairData.GetColor(colonist.HairColor) then
+			colonist.HairColor = HairData.RollColor(random)
+		end
 		colonist.Modifiers = colonist.Modifiers or {}
 		colonist.Family = colonist.Family or { Parents = {}, Children = {} }
 		colonist.Carried = colonist.Carried or Bag.new(packItem :: any)
+		colonist.Equipment = colonist.Equipment or Equipment.NewColonist()
 		colonist.Relationship = colonist.Relationship or ColonistData.DEFAULT_RELATIONSHIP
 		-- Quests from before the Wants/Reward format
 		if colonist.Quest and not colonist.Quest.Wants then
@@ -250,9 +263,19 @@ function Population.GetTotalBeds(data: ColonyData): number
 	return beds
 end
 
--- Most colonists the colony can hold right now
-function Population.GetCapacity(data: ColonyData): number
-	return math.max(Population.STARTING_COLONISTS, Population.GetTotalBeds(data))
+-- Colonists the colony is topped back up to by arrivals (one per ARRIVAL_INTERVAL)
+function Population.GetBasePopulation(data: ColonyData): number
+	local base = Population.STARTING_COLONISTS
+	if BuildingUnlocks.IsTownHallBuilt(data.Buildings) then
+		base += Population.TOWN_HALL_COLONISTS
+	end
+	return base
+end
+
+-- Whether a colonist lives at their workplace (guard towers etc.) instead of in a house
+function Population.LivesAtWork(data: ColonyData, colonist: Colonist): boolean
+	local workplace = getSaved(data, colonist.Workplace)
+	return workplace ~= nil and BuildingData[workplace.Id].Components.Quarters ~= nil
 end
 
 -- Beds in a building not taken by a resident
@@ -273,7 +296,9 @@ function Population.MoveHome(data: ColonyData, colonist: Colonist, id: unknown):
 		return false, "That building has no beds"
 	end
 	local name = BuildingData[saved.Id].Name
-	if colonist.Home == saved.Id then
+	if Population.LivesAtWork(data, colonist) then
+		return false, `{colonist.Name} lives at their workplace`
+	elseif colonist.Home == saved.Id then
 		return false, `{colonist.Name} already lives in the {name}`
 	elseif colonist.Leaving then
 		return false, `{colonist.Name} is leaving the colony`
@@ -284,11 +309,16 @@ function Population.MoveHome(data: ColonyData, colonist: Colonist, id: unknown):
 	return true, `{colonist.Name} moved into the {name}`
 end
 
--- Keeps homes valid and moves homeless colonists into free beds; spouses share a home when they can
+-- Keeps homes valid and moves homeless colonists into free beds; spouses share a home when they can.
+-- Workers of a workplace with Quarters live there, freeing their house bed.
 function Population.AssignHomes(data: ColonyData)
 	local used: { [string]: number } = {}
 
 	for _, colonist in data.Colonists do
+		if Population.LivesAtWork(data, colonist) then
+			colonist.Home = colonist.Workplace
+			continue
+		end
 		local home = getSaved(data, colonist.Home)
 		local beds = if home then Population.GetBeds(home) else 0
 		local id = colonist.Home
@@ -361,6 +391,35 @@ local function canStaff(saved: ColonyTypes.SavedBuilding): boolean
 		or SELF_BUILT_JOBS[workplace.Jobs[1]] == true
 end
 
+-- A Courier's pack has one more slot per level of his hut; everyone else the usual pack. What a
+-- shrinking pack can't hold goes to colony storage, else the mailbox.
+local function sizePacks(data: ColonyData)
+	for _, colonist in data.Colonists do
+		local hut = if colonist.Job == LogisticsData.COURIER_JOB
+			then getSaved(data, colonist.Workplace)
+			else nil
+		local slots = if hut then LogisticsData.GetPackSlots(hut.Level) else nil
+		if colonist.Carried.Metadata.Slots == slots then
+			continue
+		end
+		local lost = {}
+		for _, stack in Bag.SetSlots(colonist.Carried, slots) do
+			local left = Bag.AddItem(data.Storage, stack.UniqueID, stack.Quantity)
+			if left > 0 then
+				table.insert(lost, { UniqueID = stack.UniqueID, Quantity = left })
+			end
+		end
+		if #lost > 0 then
+			Mailbox.Send(data, {
+				From = "Lost & Found",
+				Title = "Pack too small",
+				Body = `{colonist.Name} could no longer carry this.`,
+				Items = lost,
+			})
+		end
+	end
+end
+
 -- Built workplaces each get one worker: the unemployed adult best suited to the job.
 -- Returns the colonists hired this call.
 function Population.AssignJobs(data: ColonyData): { Colonist }
@@ -408,6 +467,7 @@ function Population.AssignJobs(data: ColonyData): { Colonist }
 			table.insert(hired, best)
 		end
 	end
+	sizePacks(data)
 	return hired
 end
 
@@ -415,56 +475,89 @@ end
 
 -- One random pair of single, unrelated adults of opposite gender gets married
 function Population.TryMarry(data: ColonyData, random: Random): (Colonist?, Colonist?)
-	local men, women = {}, {}
+	local singles = {}
 	for _, colonist in data.Colonists do
 		local single = not Population.Get(data, colonist.Family.Spouse)
 		if single and colonist.Age == "Adult" and not colonist.Leaving then
-			table.insert(if colonist.Gender == "Male" then men else women, colonist)
+			table.insert(singles, colonist)
 		end
 	end
-	if #men == 0 or #women == 0 then
+	if #singles < 2 then
 		return nil, nil
 	end
 
-	local man = pick(men, random)
-	for _ = 1, #women do
-		local woman = pick(women, random)
-		if not isRelated(data, man, woman) then
-			man.Family.Spouse = woman.Id
-			woman.Family.Spouse = man.Id
+	local a = pick(singles, random)
+	for _ = 1, #singles do
+		local b = pick(singles, random)
+		if b ~= a and not isRelated(data, a, b) then
+			a.Family.Spouse = b.Id
+			b.Family.Spouse = a.Id
 			-- Move in together next time homes are assigned
-			woman.Home = nil
-			return man, woman
+			b.Home = nil
+			return a, b
 		end
 	end
 	return nil, nil
 end
 
--- Married couples sharing a home with a free bed may have a child
+-- Married couples (any genders) may have a child while any house in the colony has a free bed (MineColonies).
+-- The child moves into a parent's home if it has room, else the house with the most free beds.
 function Population.TryBirths(data: ColonyData, day: number, random: Random): { Colonist }
 	local born = {}
 	local used: { [string]: number } = {}
+	-- Homeless colonists will claim free beds at the next AssignHomes
+	local claimed = 0
 	for _, colonist in data.Colonists do
 		if colonist.Home then
 			used[colonist.Home] = (used[colonist.Home] or 0) + 1
+		elseif not colonist.Leaving then
+			claimed += 1
 		end
 	end
+	local function freeBeds(saved: ColonyTypes.SavedBuilding?): number
+		return if saved then Population.GetBeds(saved) - (used[saved.Id] or 0) else 0
+	end
+	local function totalFree(): number
+		local free = -claimed
+		for _, saved in data.Buildings do
+			free += math.max(freeBeds(saved), 0)
+		end
+		return free
+	end
 
-	for _, mother in table.clone(data.Colonists) do
-		local father = Population.Get(data, mother.Family.Spouse)
-		local home = getSaved(data, mother.Home)
+	for _, parent in table.clone(data.Colonists) do
+		local spouse = Population.Get(data, parent.Family.Spouse)
 		if
-			mother.Gender ~= "Female"
-			or not father
-			or not home
-			or father.Home ~= mother.Home
-			or mother.Leaving
-			or Population.GetBeds(home) - (used[home.Id] or 0) <= 0
+			not spouse
+			-- Each couple rolls once
+			or parent.Id > spouse.Id
+			or parent.Leaving
+			or spouse.Leaving
+			or totalFree() <= 0
 			or random:NextNumber() >= ColonistData.BIRTH_CHANCE
 		then
 			continue
 		end
-		local child = Population.Create(data, day, random, { father, mother })
+		local home: ColonyTypes.SavedBuilding? = nil
+		for _, parent in { parent, spouse } do
+			local saved = getSaved(data, parent.Home)
+			if freeBeds(saved) > 0 then
+				home = saved
+				break
+			end
+		end
+		if not home then
+			for _, saved in data.Buildings do
+				if freeBeds(saved) > 0 and (not home or freeBeds(saved) > freeBeds(home)) then
+					home = saved
+				end
+			end
+		end
+		if not home then
+			continue
+		end
+		local child = Population.Create(data, day, random, { spouse, parent })
+		child.Home = home.Id
 		used[home.Id] = (used[home.Id] or 0) + 1
 		table.insert(born, child)
 	end

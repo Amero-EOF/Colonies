@@ -1,6 +1,5 @@
 --!strict
 
-const Players = game:GetService("Players")
 const ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 const Packages = ReplicatedStorage.Packages
@@ -12,13 +11,12 @@ const ItemsList = require(Shared.Inventory.ItemsList)
 const ColonistStore = require(script.Parent.Parent.Parent.Colony.ColonistStore)
 const ColonyStore = require(script.Parent.Parent.Parent.Colony.ColonyStore)
 const WorkOrderMaterials = require(script.Parent.Parent.Parent.Colony.WorkOrderMaterials)
+const heldToolSource = require(script.Parent.Parent.heldToolSource)
 
-const cleanup = vide.cleanup
 const create = vide.create
 const derive = vide.derive
 const indexes = vide.indexes
 const show = vide.show
-const source = vide.source
 
 -- One line of the scroll: what the order still needs vs what the player carries
 type Row = {
@@ -37,8 +35,6 @@ const SOME_COLOR = Color3.fromRGB(235, 205, 80)
 const NONE_COLOR = Color3.fromRGB(225, 90, 80)
 const ROW_HEIGHT = 22
 
-const player = Players.LocalPlayer
-
 -- Green: the player carries enough (or nothing more is needed), yellow: some, red: none
 local function getColor(row: Row): Color3
 	if row.Carried >= row.Needed then
@@ -47,50 +43,6 @@ local function getColor(row: Row): Color3
 		return SOME_COLOR
 	end
 	return NONE_COLOR
-end
-
-local function isScroll(child: Instance): boolean
-	return if child:IsA("Tool") then child:GetAttribute("ItemType") == SCROLL_ITEM else false
-end
-
--- True while the local character holds the Work Scroll (Tool equipped from the hotbar)
-local function holdingSource(): () -> boolean
-	local holding = source(false)
-	local characterConnections: { RBXScriptConnection } = {}
-
-	local function watch(character: Model?)
-		for _, connection in characterConnections do
-			connection:Disconnect()
-		end
-		table.clear(characterConnections)
-		if not character then
-			holding(false)
-			return
-		end
-
-		local function refresh()
-			local found = false
-			for _, child in character:GetChildren() do
-				if isScroll(child) then
-					found = true
-					break
-				end
-			end
-			holding(found)
-		end
-		table.insert(characterConnections, character.ChildAdded:Connect(refresh))
-		table.insert(characterConnections, character.ChildRemoved:Connect(refresh))
-		refresh()
-	end
-
-	local characterAdded = player.CharacterAdded:Connect(watch)
-	watch(player.Character)
-	cleanup(function()
-		characterAdded:Disconnect()
-		watch(nil)
-	end)
-
-	return holding
 end
 
 local function row(value: () -> Row, index: number)
@@ -131,7 +83,7 @@ end
 -- MineColonies' Resource Scroll: while the Work Scroll is held, lists what the Builder's current
 -- work order still needs against what the player carries
 local function WorkScrollPanel()
-	local holding = holdingSource()
+	local holding = heldToolSource(SCROLL_ITEM)
 
 	local order = derive(function()
 		return WorkOrderMaterials.GetCurrentOrder()

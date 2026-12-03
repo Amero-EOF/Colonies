@@ -28,11 +28,13 @@ const PICKUP_TIME = 1.5
 const IDLE_TIME = 5
 -- Seeds of each kind a Farmer accepts from the player (the rest can go in his hut's storage)
 const SEED_CARRY = ItemsList.MAX_STACK
+-- Seeds planting one wedge takes: one per furrow, all at once (never a partial planting)
+const SEEDS_PER_WEDGE = FarmData.ROWS_PER_WEDGE
 
 -- The Farmer works his hut's crop field (FarmData): plants every wedge the player assigned a
--- crop to with a matching seed (from his pack, else the hut's storage), harvests ripe wedges
--- (they regrow by themselves) and stores the harvest in the hut. With nothing to do he tends
--- a growing wedge or waits at the hut.
+-- crop to with SEEDS_PER_WEDGE matching seeds (from his pack, else the hut's storage), harvests
+-- ripe wedges (they regrow by themselves, no new seeds) and stores the harvest in the hut. With
+-- nothing to do he tends a growing wedge or waits at the hut.
 const Farmer = {}
 
 local function getItemId(itemType: string): number?
@@ -135,8 +137,8 @@ end
 
 -------- Steps --------
 
--- Picks the next wedge to work: a ripe one the pack has room for, else one waiting for a seed
--- the Farmer has or the hut holds
+-- Picks the next wedge to work: a ripe one the pack has room for, else one waiting for seeds
+-- the Farmer and the hut hold enough of (SEEDS_PER_WEDGE)
 local function pickPlot(agent: Agent, now: number): boolean
 	local blackboard = agent.Blackboard
 	blackboard.FarmWedge = nil
@@ -165,7 +167,7 @@ local function pickPlot(agent: Agent, now: number): boolean
 	local storage = getStorage(agent)
 	for wedge, crop in getUnplanted(agent) do
 		local seed = getSeedType(crop)
-		if countIn(agent.Colonist.Carried, seed) + countIn(storage, seed) > 0 then
+		if countIn(agent.Colonist.Carried, seed) + countIn(storage, seed) >= SEEDS_PER_WEDGE then
 			blackboard.FarmWedge, blackboard.FarmKind, blackboard.FarmCrop = wedge, "Plant", crop
 			return true
 		end
@@ -173,13 +175,13 @@ local function pickPlot(agent: Agent, now: number): boolean
 	return false
 end
 
--- Nothing to fetch: harvesting, or the seed is already in the pack
+-- Nothing to fetch: harvesting, or the wedge's seeds are already in the pack
 local function hasSeedInHand(agent: Agent): boolean
 	local blackboard = agent.Blackboard
 	if blackboard.FarmKind ~= "Plant" then
 		return true
 	end
-	return countIn(agent.Colonist.Carried, getSeedType(blackboard.FarmCrop)) > 0
+	return countIn(agent.Colonist.Carried, getSeedType(blackboard.FarmCrop)) >= SEEDS_PER_WEDGE
 end
 
 -- Stores the harvest and any seeds nothing is waiting for in the hut's storage. What doesn't
@@ -193,7 +195,7 @@ local function storeExtras(agent: Agent, storage: InventoryTypes.Bag): number
 	local wanted: { [string]: number } = {}
 	for _, crop in getUnplanted(agent) do
 		local seed = getSeedType(crop)
-		wanted[seed] = (wanted[seed] or 0) + 1
+		wanted[seed] = (wanted[seed] or 0) + SEEDS_PER_WEDGE
 	end
 	for _, info in FarmData.CROPS do
 		local seed = info.SeedItem
@@ -206,7 +208,7 @@ local function storeExtras(agent: Agent, storage: InventoryTypes.Bag): number
 	return stored
 end
 
--- At the hut: stores the harvest, then takes a seed for every wedge waiting to be planted
+-- At the hut: stores the harvest, then takes the seeds for every wedge waiting to be planted
 local function takeSeeds(agent: Agent): boolean
 	local storage = getStorage(agent)
 	if not storage then
@@ -217,7 +219,7 @@ local function takeSeeds(agent: Agent): boolean
 	local wanted: { [string]: number } = {}
 	for _, crop in getUnplanted(agent) do
 		local seed = getSeedType(crop)
-		wanted[seed] = (wanted[seed] or 0) + 1
+		wanted[seed] = (wanted[seed] or 0) + SEEDS_PER_WEDGE
 	end
 	for seed, count in wanted do
 		local id = getItemId(seed)
@@ -245,12 +247,18 @@ local function finishPlot(agent: Agent, now: number): boolean
 	end
 
 	if blackboard.FarmKind == "Plant" then
+		-- All of the wedge's seeds or none: a short pack plants nothing and loses nothing
 		local seedId = getItemId(info.SeedItem)
 		if
 			plot.PlantedAt
 			or not seedId
-			or Bag.RemoveItem(agent.Colonist.Carried, seedId, 1) < 1
+			or Bag.CountItem(agent.Colonist.Carried, seedId) < SEEDS_PER_WEDGE
 		then
+			return false
+		end
+		local removed = Bag.RemoveItem(agent.Colonist.Carried, seedId, SEEDS_PER_WEDGE)
+		if removed < SEEDS_PER_WEDGE then
+			Bag.AddItem(agent.Colonist.Carried, seedId, removed)
 			return false
 		end
 		plot.PlantedAt = now
@@ -367,19 +375,24 @@ local function getWaitStatus(agent: Agent): string
 		return "The Farmer's Hut storage is full"
 	end
 
-	local missing: { [string]: boolean } = {}
-	local names = {}
+	-- Seeds still short for every wedge waiting to be planted (pack + hut storage)
+	local needed: { [string]: number } = {}
 	for _, crop in getUnplanted(agent) do
-		local info = FarmData.GetCrop(crop)
-		if info and not missing[info.SeedItem] then
-			missing[info.SeedItem] = true
-			local id = getItemId(info.SeedItem)
-			table.insert(names, (id and ItemsList.GetDisplayName(id)) or info.SeedItem)
+		local seed = getSeedType(crop)
+		needed[seed] = (needed[seed] or 0) + SEEDS_PER_WEDGE
+	end
+	local storage = getStorage(agent)
+	local names = {}
+	for seed, count in needed do
+		local short = count - countIn(agent.Colonist.Carried, seed) - countIn(storage, seed)
+		if short > 0 then
+			local id = getItemId(seed)
+			table.insert(names, `{short} {(id and ItemsList.GetDisplayName(id)) or seed}`)
 		end
 	end
 	if #names > 0 then
 		table.sort(names)
-		return `Needs {table.concat(names, ", ")} to plant`
+		return `Needs {table.concat(names, ", ")} more to plant`
 	end
 
 	for _, plot in field do
@@ -418,14 +431,14 @@ function Farmer.Node()
 							BehaviorTree.Sequence({
 								nodes = {
 									Tasks.MoveTo(hutDoor, "Fetching seeds"),
-									Tasks.Wait(PICKUP_TIME, PICKUP_TIME, "Idle", "Taking seeds"),
+									Tasks.Wait(PICKUP_TIME, PICKUP_TIME, "Carry", "Taking seeds"),
 									Tasks.Do(takeSeeds),
 								},
 							}),
 						},
 					}),
 					Tasks.MoveTo(plotSpot, walkStatus),
-					Tasks.Wait(FIELD_WORK_TIME, FIELD_WORK_TIME, "Work", workStatus),
+					Tasks.ToolWait(FIELD_WORK_TIME, FIELD_WORK_TIME, "Work", workStatus, "Scythe"),
 					Tasks.Do(finishPlot),
 				},
 			}),
@@ -434,7 +447,7 @@ function Farmer.Node()
 				nodes = {
 					Tasks.Do(hasHarvestToStore),
 					Tasks.MoveTo(hutDoor, "Bringing the harvest to the hut"),
-					Tasks.Wait(PICKUP_TIME, PICKUP_TIME, "Idle", "Storing the harvest"),
+					Tasks.Wait(PICKUP_TIME, PICKUP_TIME, "Carry", "Storing the harvest"),
 					Tasks.Do(storeHarvest),
 				},
 			}),
@@ -442,7 +455,7 @@ function Farmer.Node()
 			BehaviorTree.Sequence({
 				nodes = {
 					Tasks.MoveTo(idleSpot, getWaitStatus),
-					Tasks.Wait(IDLE_TIME, IDLE_TIME, "Work", getWaitStatus),
+					Tasks.Wait(IDLE_TIME, IDLE_TIME, "Wait", getWaitStatus),
 				},
 			}),
 		},

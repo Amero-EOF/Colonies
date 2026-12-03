@@ -4,9 +4,12 @@ const BehaviorTree = require(script.Parent.BehaviorTree5)
 const Agent = require(script.Parent.Agent)
 const Tasks = require(script.Parent.Tasks)
 const Builder = require(script.Builder)
+const Courier = require(script.Courier)
 const Farmer = require(script.Farmer)
+const Fisher = require(script.Fisher)
 const Gatherer = require(script.Gatherer)
 const Guard = require(script.Guard)
+const Miner = require(script.Miner)
 
 type Agent = Agent.Agent
 
@@ -14,12 +17,17 @@ type Agent = Agent.Agent
 -- jobs without one just go to their workplace and work there.
 const JOB_NODES: { [string]: () -> any } = {
 	Builder = Builder.Node,
+	-- Hauls between the Warehouse and the huts' storage
+	Courier = Courier.Node,
 	Farmer = Farmer.Node,
 	-- Patrols by day; during a raid the brain's "Defend" mode takes over (Guard.DefendNode)
 	Guard = Guard.Node,
 	-- Workers of a resource yard (YardData): one behavior, set up per yard kind
 	Forester = Gatherer.NodeFor("Trees"),
-	Miner = Gatherer.NodeFor("Rocks"),
+	-- Rides the Mine's cart underground for part of the day, comes back with Stone and Ore
+	Miner = Miner.Node,
+	-- Fishes from his hut's dock (FishData), hauls the catch to the hut's storage
+	Fisher = Fisher.Node,
 }
 
 const WORK_TIME_MIN = 8
@@ -33,7 +41,7 @@ local function genericJob()
 	return BehaviorTree.Sequence({
 		nodes = {
 			Tasks.MoveTo(workplaceDoor, "Going to work"),
-			Tasks.Wait(WORK_TIME_MIN, WORK_TIME_MAX, "Work", function(agent: Agent)
+			Tasks.ToolWait(WORK_TIME_MIN, WORK_TIME_MAX, "Work", function(agent: Agent)
 				return `Working as {agent.Colonist.Job or "a worker"}`
 			end),
 		},

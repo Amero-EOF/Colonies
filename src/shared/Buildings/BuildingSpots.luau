@@ -6,7 +6,8 @@ const BuildingTypes = require(script.Parent.BuildingTypes)
 type BuildingId = BuildingTypes.BuildingId
 
 -- Utility spots authored as Attachments inside a building's level model
--- (ReplicatedStorage.BuildingModels.<Id>.Level<N>), found at any depth by name:
+-- (ReplicatedStorage.BuildingModels.<Id>.Level<N>), found at any depth by name. They can sit
+-- under a part, or under the model or a Folder in it (detached attachments):
 --   Door           where colonists enter; they path to it, then walk straight to spots inside
 --   Bed, Bed2...   where residents sleep, one colonist per bed
 --   Work, Work2... where workers stand while working, one worker per spot
@@ -14,6 +15,9 @@ type BuildingId = BuildingTypes.BuildingId
 --   StoragePrompt  the Storage ProximityPrompt
 --   ManagePrompt   the building menu (Manage) ProximityPrompt
 --   TeleportPrompt the Spire's Teleport ProximityPrompt
+--   FishSpot       (Fisher's Hut) where the Fisher stands at the dock's end, facing the water
+--   BobberSpot     (Fisher's Hut) on the water, where he casts
+--   PromptSpot     (Royal Vault) the Open ProximityPrompt
 -- A numbered set is ordered by its number (no number = 1). The attachment's LookVector is the
 -- way a colonist faces there. Every lookup returns nothing when the model has no such
 -- attachment, so callers fall back to their computed spots.
@@ -50,13 +54,15 @@ function BuildingSpots.Get(id: BuildingId, level: number, spot: string): { CFram
 			continue
 		end
 		local number = getNumber(descendant.Name, spot)
-		local part = descendant.Parent
-		if not number or not part or not part:IsA("BasePart") then
+		if not number then
 			continue
 		end
-		-- Worked out from the part, as the model isn't in the workspace
-		local world = part.CFrame * descendant.CFrame
-		table.insert(found, { Number = number, CFrame = pivot:ToObjectSpace(world) })
+		-- WorldCFrame follows the nearest PVInstance/Attachment ancestor, so this works for
+		-- attachments under parts, models or folders alike
+		table.insert(
+			found,
+			{ Number = number, CFrame = pivot:ToObjectSpace(descendant.WorldCFrame) }
+		)
 	end
 	model:Destroy()
 

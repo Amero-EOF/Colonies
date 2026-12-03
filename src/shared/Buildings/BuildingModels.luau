@@ -9,15 +9,23 @@ const YardData = require(script.Parent.Parent.Yard.YardData)
 
 type BuildingId = BuildingTypes.BuildingId
 
+-- Studs per side of one tile. Buildings are sized in whole tiles (at least 1x1) unless special.
+const TILE_SIZE = 24
+
 type PlaceholderStyle = {
-	Footprint: Vector2,
+	-- Footprint in tiles
+	Tiles: Vector2,
 	BaseHeight: number,
 	HeightPerLevel: number,
 	Color: Color3,
+	-- Buildings that grow: footprint in tiles per level (levels past the end use the last) and
+	-- each level's LayoutOrigin (see GetLayoutOrigin)
+	TilesByLevel: { Vector2 }?,
+	OriginByLevel: { Vector3 }?,
 }
 
 const DEFAULT_STYLE: PlaceholderStyle = {
-	Footprint = Vector2.new(24, 24),
+	Tiles = Vector2.new(1, 1),
 	BaseHeight = 0,
 	HeightPerLevel = 6,
 	Color = Color3.fromRGB(163, 162, 165),
@@ -25,15 +33,90 @@ const DEFAULT_STYLE: PlaceholderStyle = {
 
 -- Placeholder looks that differ from the default grey block
 const STYLES: { [string]: PlaceholderStyle } = {
+	Barbershop = {
+		Tiles = Vector2.new(2, 2),
+		BaseHeight = 0,
+		HeightPerLevel = 8,
+		Color = Color3.fromRGB(170, 120, 120),
+	},
 	Spire = {
-		Footprint = Vector2.new(10, 10),
+		Tiles = Vector2.new(1, 1),
 		BaseHeight = 30,
 		HeightPerLevel = 10,
 		Color = Color3.fromRGB(120, 90, 200),
 	},
+	-- 1x1, then 2x1 growing east (+X), then 2x2 growing back (+Z); the first tile stays put
+	Residence = {
+		Tiles = Vector2.new(1, 1),
+		BaseHeight = 0,
+		HeightPerLevel = 6,
+		Color = Color3.fromRGB(163, 162, 165),
+		TilesByLevel = { Vector2.new(1, 1), Vector2.new(2, 1), Vector2.new(2, 2) },
+		OriginByLevel = {
+			Vector3.zero,
+			Vector3.new(-TILE_SIZE / 2, 0, 0),
+			Vector3.new(-TILE_SIZE / 2, 0, -TILE_SIZE / 2),
+		},
+	},
+	-- 1x1, then 2x1 growing east (+X), then 3x2 growing east (+X) and back (+Z); the first tile stays put
+	Warehouse = {
+		Tiles = Vector2.new(1, 1),
+		BaseHeight = 0,
+		HeightPerLevel = 6,
+		Color = Color3.fromRGB(150, 120, 90),
+		TilesByLevel = { Vector2.new(1, 1), Vector2.new(2, 1), Vector2.new(3, 2) },
+		OriginByLevel = {
+			Vector3.new(TILE_SIZE / 2, 0, 0),
+			Vector3.zero,
+			Vector3.new(-TILE_SIZE / 2, 0, -TILE_SIZE / 2),
+		},
+	},
+	-- 2x2 (48x48 studs) at every level; its pond and dock are inside the footprint
+	FisherHut = {
+		Tiles = Vector2.new(2, 2),
+		BaseHeight = 0,
+		HeightPerLevel = 6,
+		Color = Color3.fromRGB(90, 120, 150),
+	},
+	Vault = {
+		Tiles = Vector2.new(1, 1),
+		BaseHeight = 0,
+		HeightPerLevel = 8,
+		Color = Color3.fromRGB(110, 100, 80),
+	},
+	-- 2x2 (48x48 studs) at every level
+	Bakery = {
+		Tiles = Vector2.new(2, 2),
+		BaseHeight = 0,
+		HeightPerLevel = 8,
+		Color = Color3.fromRGB(190, 150, 100),
+	},
+	-- 3x3 (72x72 studs) at every level
+	Hospital = {
+		Tiles = Vector2.new(3, 3),
+		BaseHeight = 0,
+		HeightPerLevel = 8,
+		Color = Color3.fromRGB(200, 200, 190),
+	},
+	-- 3x2 (72x48 studs) at every level
+	Tavern = {
+		Tiles = Vector2.new(3, 2),
+		BaseHeight = 0,
+		HeightPerLevel = 8,
+		Color = Color3.fromRGB(150, 100, 70),
+	},
+	-- 2x1 (48x24 studs) at every level
+	Workshop = {
+		Tiles = Vector2.new(2, 1),
+		BaseHeight = 0,
+		HeightPerLevel = 6,
+		Color = Color3.fromRGB(140, 105, 70),
+	},
 }
 
 const BuildingModels = {}
+
+BuildingModels.TILE_SIZE = TILE_SIZE
 
 const footprints: { [string]: Vector2 } = {}
 
@@ -45,12 +128,9 @@ const WALL_ROW_HEIGHT = 3
 -- Footprints this small become a stacked pillar instead of a walled box
 const PILLAR_SIZE = 12
 const PILLAR_BLOCK_HEIGHT = 4
--- Placeholder crop field (buildings with a Field component): path-coloured disc under stepped
--- soil wedges. Field parts cost no materials (BuildMaterial "Soil").
+-- The placeholder's paths are static. FieldView supplies tier-dependent soil and grass.
 const FIELD_PATH_HEIGHT = 0.4
 const FIELD_PATH_COLOR = Color3.fromRGB(165, 135, 95)
-const FIELD_SOIL_COLOR = Color3.fromRGB(95, 65, 40)
-const FIELD_SOIL_BANDS = 6
 const FIELD_MATERIAL = "Soil"
 
 local function addPart(
@@ -74,8 +154,7 @@ local function addPart(
 	return part
 end
 
--- Flat crop field around a hut (FarmData geometry): a path disc of OUTER_RADIUS with the six
--- soil wedges between the spokes, each approximated by radial bands of boxes, top at SOIL_HEIGHT
+-- Path disc under the tier-dependent field sections.
 local function addFieldBase(model: Model)
 	local base = addPart(
 		model,
@@ -88,35 +167,6 @@ local function addFieldBase(model: Model)
 	base.Shape = Enum.PartType.Cylinder
 	base.CFrame = CFrame.new(0, FIELD_PATH_HEIGHT / 2, 0) * CFrame.Angles(0, 0, math.pi / 2)
 	base:SetAttribute("BuildMaterial", FIELD_MATERIAL)
-
-	local halfAngle = math.pi / FarmData.WEDGE_COUNT
-	local depth = (FarmData.SOIL_OUTER - FarmData.SOIL_INNER) / FIELD_SOIL_BANDS
-	for wedge = 1, FarmData.WEDGE_COUNT do
-		local angle = FarmData.GetWedgeAngle(wedge)
-		local direction = FarmData.GetDirection(angle)
-		for band = 1, FIELD_SOIL_BANDS do
-			local inner = FarmData.SOIL_INNER + (band - 1) * depth
-			-- Narrow enough to stay off the spokes; short enough to stay inside the soil circle
-			local halfWidth = inner * math.sin(halfAngle) - FarmData.PATH_WIDTH / 2
-			local outer =
-				math.min(inner + depth, math.sqrt(FarmData.SOIL_OUTER ^ 2 - halfWidth ^ 2))
-			if halfWidth <= 0 or outer <= inner then
-				continue
-			end
-			local soil = addPart(
-				model,
-				`Soil{wedge}_{band}`,
-				Vector3.new(halfWidth * 2, FarmData.SOIL_HEIGHT, outer - inner),
-				Vector3.zero,
-				FIELD_SOIL_COLOR,
-				Enum.Material.Ground
-			)
-			local centre = direction * ((inner + outer) / 2)
-			soil.CFrame = CFrame.new(centre.X, FarmData.SOIL_HEIGHT / 2, centre.Z)
-				* CFrame.Angles(0, -angle, 0)
-			soil:SetAttribute("BuildMaterial", FIELD_MATERIAL)
-		end
-	end
 end
 
 -- Flat ground under a resource yard (YardData geometry): a disc of YARD_RADIUS the nodes stand
@@ -141,7 +191,9 @@ end
 local function createPlaceholder(id: BuildingId, level: number): Model
 	local style = STYLES[id] or DEFAULT_STYLE
 	local height = math.max(style.BaseHeight + level * style.HeightPerLevel, MIN_HEIGHT)
-	local width, depth = style.Footprint.X, style.Footprint.Y
+	local byLevel = style.TilesByLevel
+	local tiles = if byLevel then byLevel[math.min(level, #byLevel)] else style.Tiles
+	local width, depth = tiles.X * TILE_SIZE, tiles.Y * TILE_SIZE
 	local stoneColor = style.Color:Lerp(Color3.fromRGB(120, 120, 120), 0.5)
 
 	local model = Instance.new("Model")
@@ -248,6 +300,10 @@ local function createPlaceholder(id: BuildingId, level: number): Model
 
 	-- Pivot at the base centre, like the real models
 	model.WorldPivot = CFrame.new()
+	local origins = style.OriginByLevel
+	if origins then
+		model:SetAttribute("LayoutOrigin", origins[math.min(level, #origins)])
+	end
 
 	return model
 end
@@ -274,6 +330,15 @@ function BuildingModels.Create(id: BuildingId, level: number): Model
 	local model = if template and template:IsA("Model")
 		then template:Clone()
 		else createPlaceholder(id, level)
+	-- Legacy Farmer's Hut exports merged sections in pairs. Keep the hut, paths and border,
+	-- and let FieldView draw the six individual sections using the actual tier.
+	if BuildingData[id].Components.Field then
+		for _, group in model:GetChildren() do
+			if group.Name:match("^Soil%w+ %[") or group.Name:match("^Grass%w+ %[") then
+				group:Destroy()
+			end
+		end
+	end
 	model.Name = id
 
 	return model
@@ -285,6 +350,15 @@ function BuildingModels.HasModel(id: BuildingId, level: number): boolean
 	local levels = folder and folder:FindFirstChild(id)
 	local template = levels and levels:FindFirstChild(`Level{level}`)
 	return template ~= nil and template:IsA("Model")
+end
+
+-- Whether `level` has a look of its own: a model, or a placeholder level of a growing building
+function BuildingModels.HasLevel(id: BuildingId, level: number): boolean
+	if BuildingModels.HasModel(id, level) then
+		return true
+	end
+	local byLevel = (STYLES[id] or DEFAULT_STYLE).TilesByLevel
+	return byLevel ~= nil and level >= 1 and level <= #byLevel
 end
 
 -- Unrotated X/Z size of the model, cached per id and level. Unbuilt sites (level 0) use level 1.

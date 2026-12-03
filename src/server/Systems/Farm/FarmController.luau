@@ -25,8 +25,9 @@ const HUT: BuildingTypes.BuildingId = "FarmerHut"
 const DEBUG_RIPEN_ATTRIBUTE = "DebugFarmRipen"
 
 -- The Farmer's Hut crop field. The player picks a crop per unlocked wedge; the Farmer
--- (AI/Jobs/Farmer) plants it with a seed and harvests it whenever it's ripe, after which it
--- regrows by itself. Growth is a pure function of server time (FarmData.GetStage).
+-- (AI/Jobs/Farmer) plants it with one seed per furrow (FarmData.ROWS_PER_WEDGE, all at once)
+-- and harvests it whenever it's ripe, after which it regrows by itself. Growth is a pure
+-- function of server time (FarmData.GetStage).
 const FarmController = {}
 
 local started = false
@@ -77,7 +78,8 @@ local function getPlot(player: Player, wedge: unknown): (ColonyData?, Plot?, str
 	return data, plot, ""
 end
 
--- Assigns a crop to a wedge. It waits there until the Farmer plants a matching seed.
+-- Assigns a crop to a wedge. It waits there until the Farmer plants it with ROWS_PER_WEDGE
+-- matching seeds; replacing a planted crop loses the seeds it was planted with.
 local function onSetFieldCrop(player: Player, wedge: unknown, crop: unknown): (boolean, string)
 	local data, plot, err = getPlot(player, wedge)
 	if not data or not plot then
@@ -93,12 +95,13 @@ local function onSetFieldCrop(player: Player, wedge: unknown, crop: unknown): (b
 
 	plot.Crop = info.Id
 	plot.PlantedAt = nil
-	ColonyLog.Add(data, `Field {wedge}: the Farmer will plant {info.Name}`)
+	local seeds = FarmData.ROWS_PER_WEDGE
+	ColonyLog.Add(data, `Field {wedge}: the Farmer will plant {info.Name} ({seeds} seeds)`)
 	ColonyController.Sync(player)
-	return true, `The Farmer will plant {info.Name} (needs {info.Name} Seeds)`
+	return true, `The Farmer will plant {info.Name} (needs {seeds} {info.Name} Seeds, 1 per row)`
 end
 
--- Empties a wedge. A seed the Farmer already took stays in his pack, so nothing is lost
+-- Empties a wedge. Seeds the Farmer already took stay in his pack, so nothing is lost
 -- unless the crop was already planted.
 local function onClearFieldCrop(player: Player, wedge: unknown): (boolean, string)
 	local data, plot, err = getPlot(player, wedge)
@@ -132,13 +135,40 @@ function FarmController.Ripen(player: Player): number
 		for _, plot in field do
 			local info = FarmData.GetCrop(plot.Crop)
 			if info and plot.PlantedAt then
-				plot.PlantedAt = now - FarmData.GetGrowTime(info.Id) - 1
+				plot.PlantedAt = FarmData.GetPlantedAtFor(FarmData.GetGrowTime(info.Id) + 1, now)
 				ripened += 1
 			end
 		end
 	end
 	ColonyController.Sync(player)
 	return ripened
+end
+
+-- Weather changes the growth rate: `apply` swaps the growth clock (Weather + GrowthSince
+-- attributes) and every loaded plot's PlantedAt is rebased so progress so far is kept
+function FarmController.RebaseGrowth(now: number, apply: () -> ())
+	local rebased: { [Plot]: number } = {}
+	local players = ColonyController.GetLoadedPlayers()
+	for _, player in players do
+		local data = ColonyController.GetData(player)
+		if not data then
+			continue
+		end
+		for _, field in data.Fields do
+			for _, plot in field do
+				if plot.Crop and plot.PlantedAt then
+					rebased[plot] = FarmData.GetElapsed(plot, now)
+				end
+			end
+		end
+	end
+	apply()
+	for plot, elapsed in rebased do
+		plot.PlantedAt = FarmData.GetPlantedAtFor(elapsed, now)
+	end
+	for _, player in players do
+		ColonyController.Sync(player)
+	end
 end
 
 local function watchDebug(player: Player)

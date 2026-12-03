@@ -12,11 +12,19 @@ const BuildingTypes = require(Shared.Buildings.BuildingTypes)
 const ColonyTypes = require(Shared.Colony.ColonyTypes)
 const FarmData = require(Shared.Farm.FarmData)
 const InventoryTypes = require(Shared.Inventory.InventoryTypes)
+const ProfessionTypes = require(Shared.Profession.ProfessionTypes)
 const YardData = require(Shared.Yard.YardData)
 
 const source = vide.source
 
 type SavedBuilding = ColonyTypes.SavedBuilding
+
+-- One of a building's panels in the building tab bar
+export type BuildingTab = {
+	Name: string,
+	Open: (boolean) -> (),
+	IsOpen: () -> boolean,
+}
 
 export type ColonyState = {
 	Name: string?,
@@ -24,11 +32,15 @@ export type ColonyState = {
 	Events: { ColonyTypes.ColonyEvent },
 	WorkOrders: { ColonyTypes.WorkOrder },
 	Inventory: InventoryTypes.Inventory,
+	Equipment: InventoryTypes.Bag?,
 	Storage: InventoryTypes.Bag,
 	HutStorage: { [string]: InventoryTypes.Bag },
+	PrivateStorage: { [string]: InventoryTypes.Bag }?,
 	Fields: { [string]: { FarmData.Plot } }?,
 	Yards: { [string]: { YardData.Node } }?,
 	Mail: { ColonyTypes.Mail }?,
+	PreferredFood: number?,
+	Professions: ProfessionTypes.State?,
 }
 
 const MESSAGE_TIME = 2
@@ -41,9 +53,13 @@ const ColonyStore = {
 	WorkOrders = source({} :: { ColonyTypes.WorkOrder }),
 	Buildings = source({} :: { SavedBuilding }),
 	Inventory = source({ Bags = {} } :: InventoryTypes.Inventory),
+	-- The player's armor slots
+	Equipment = source(nil :: InventoryTypes.Bag?),
 	Storage = source(nil :: InventoryTypes.Bag?),
 	-- Worker buildings' own storage (Builder's Hut...), by building id
 	HutStorage = source({} :: { [string]: InventoryTypes.Bag }),
+	-- The player's own storage (Royal Vault), by building id; colonists never use it
+	PrivateStorage = source({} :: { [string]: InventoryTypes.Bag }),
 	-- Crop fields (Farmer's Hut), by building id; index = wedge. Growth is computed from
 	-- each plot's PlantedAt with workspace:GetServerTimeNow() (FarmData.GetStage)
 	Fields = source({} :: { [string]: { FarmData.Plot } }),
@@ -52,7 +68,19 @@ const ColonyStore = {
 	Yards = source({} :: { [string]: { YardData.Node } }),
 	-- Town Hall mailbox letters, oldest first
 	Mail = source({} :: { ColonyTypes.Mail }),
+	-- Food item id set at the Granary; nil = none
+	PreferredFood = source(nil :: number?),
+	-- Learned professions with XP and research (ProfessionData)
+	Professions = source({} :: ProfessionTypes.State),
 	MailboxOpen = source(false),
+	-- Windows the hotbar buttons toggle
+	BuildOpen = source(false),
+	InventoryOpen = source(false),
+	ProfessionsOpen = source(false),
+	-- Profession the hotbar XP bar follows (picked in the Professions window); nil = first learned
+	PrimaryProfession = source(nil :: string?),
+	-- Workshop crafting window (opened from the Workshop's Crafting tab)
+	CraftingOpen = source(false),
 	-- Building whose storage the panel shows; nil is the colony storage
 	StorageTarget = source(nil :: string?),
 	-- Building models the client drew, by building id
@@ -62,6 +90,10 @@ const ColonyStore = {
 	ManageOpen = source(false),
 	-- Building whose upgrade/move panel is open
 	BuildingPanelId = source(nil :: BuildingTypes.BuildingId?),
+	-- A building ghost is being placed or moved (clicks place it instead of opening panels)
+	Placing = source(false),
+	-- The building whose panels the tab bar shows, with its tabs
+	BuildingTabs = source(nil :: { Id: string, Tabs: { BuildingTab } }?),
 	Message = source(""),
 }
 
@@ -86,8 +118,10 @@ local function apply(state: ColonyState?)
 	ColonyStore.Events(state.Events)
 	ColonyStore.WorkOrders(state.WorkOrders)
 	ColonyStore.Inventory(state.Inventory)
+	ColonyStore.Equipment(state.Equipment)
 	ColonyStore.Storage(state.Storage)
 	ColonyStore.HutStorage(state.HutStorage or {})
+	ColonyStore.PrivateStorage(state.PrivateStorage or {})
 	-- Fields only change when crops are assigned, planted or harvested
 	local fields = state.Fields or {}
 	local encodedFields = HttpService:JSONEncode(fields)
@@ -103,6 +137,8 @@ local function apply(state: ColonyState?)
 		ColonyStore.Yards(yards)
 	end
 	ColonyStore.Mail(state.Mail or {})
+	ColonyStore.PreferredFood(state.PreferredFood)
+	ColonyStore.Professions(state.Professions or {})
 	ColonyStore.Loaded(true)
 end
 

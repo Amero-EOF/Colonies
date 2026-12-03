@@ -32,6 +32,7 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		UnlockLevel = 3,
 		Components = {
 			Workplace = { Jobs = { "Archer in Training" } },
+			Quarters = {},
 		},
 	},
 	Bakery = {
@@ -57,6 +58,7 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		UnlockLevel = 3,
 		Components = {
 			Workplace = { Jobs = { "Guard" } },
+			Quarters = {},
 		},
 	},
 	BlacksmithHut = {
@@ -112,6 +114,7 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		UnlockLevel = 3,
 		Components = {
 			Workplace = { Jobs = { "Knight in Training" } },
+			Quarters = {},
 		},
 	},
 	ComposterHut = {
@@ -200,10 +203,12 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 	FisherHut = {
 		Id = "FisherHut",
 		Name = "Fisher's Hut",
-		Description = "Where the Fisher catches fish.",
+		Description = "Where the Fisher catches Salmon, Pike and Bass in the hut's pond. Upgrades bring rarer fish.",
 		UnlockLevel = 1,
+		MaxLevel = 3,
 		Components = {
 			Workplace = { Jobs = { "Fisher" } },
+			WorkerStorage = { BagItem = "FisherHutStorage" },
 		},
 	},
 	FletcherHut = {
@@ -242,6 +247,7 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		UnlockLevel = 4,
 		Components = {
 			Workplace = { Jobs = { "Guard" } },
+			Quarters = {},
 		},
 	},
 	GlassblowerHut = {
@@ -252,6 +258,24 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		Components = {
 			Workplace = { Jobs = { "Glassblower" } },
 		},
+	},
+	Barbershop = {
+		Id = "Barbershop",
+		Name = "Barbershop",
+		Description = "Restyle and dye your colonists' hair.",
+		UnlockLevel = 2,
+		Limit = 1,
+		MaxLevel = 1,
+		Components = {},
+	},
+	Granary = {
+		Id = "Granary",
+		Name = "Granary",
+		Description = "Sets the colony's preferred food.",
+		UnlockLevel = 3,
+		Limit = 1,
+		MaxLevel = 1,
+		Components = {},
 	},
 	Graveyard = {
 		Id = "Graveyard",
@@ -269,6 +293,7 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		UnlockLevel = 1,
 		Components = {
 			Workplace = { Jobs = { "Guard" } },
+			Quarters = {},
 		},
 	},
 	Hospital = {
@@ -306,7 +331,6 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		Components = {
 			Workplace = { Jobs = { "Miner" } },
 			WorkerStorage = { BagItem = "MineStorage" },
-			Yard = { Kind = "Rocks" },
 		},
 	},
 	MysticalSite = {
@@ -357,8 +381,10 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 		Name = "Residence",
 		Description = "Where assigned townspeople sleep at night.",
 		UnlockLevel = 1,
+		LimitPerTier = 2,
+		MaxLevel = 3,
 		Components = {
-			Housing = { Capacity = 0, CapacityPerLevel = 1 },
+			Housing = { Capacity = 0, CapacityByLevel = { 2, 3, 4 } },
 		},
 	},
 	Sawmill = {
@@ -465,12 +491,32 @@ const BuildingData: { [BuildingId]: BuildingInfo } = {
 			Workplace = { Jobs = { "Researcher" } },
 		},
 	},
+	Vault = {
+		Id = "Vault",
+		Name = "Royal Vault",
+		Description = "Your own locked storage. Colonists never take from it or put anything in it.",
+		UnlockLevel = 1,
+		LimitPerTier = 1,
+		MaxLevel = 1,
+		Components = {
+			PrivateStorage = { BagItem = "VaultStorage" },
+		},
+	},
 	Warehouse = {
 		Id = "Warehouse",
 		Name = "Warehouse",
 		Description = "Central storage used by Couriers.",
 		UnlockLevel = 1,
 		Components = { Storage = {} },
+	},
+	Workshop = {
+		Id = "Workshop",
+		Name = "Crafting Bench",
+		Description = "Free to place and ready at once: craft your first tools here. Needed before the Builder's Hut; upgrades unlock more recipes.",
+		UnlockLevel = 0,
+		Limit = 1,
+		MaxLevel = 3,
+		Components = { Crafting = {} },
 	},
 }
 

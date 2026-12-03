@@ -150,8 +150,8 @@ local function getPose(
 end
 
 local function limb(base: CFrame, offset: Vector3, angle: number, length: number): CFrame
-	-- Pivot at the top of the limb
-	return base * CFrame.new(offset) * CFrame.Angles(angle, 0, 0) * CFrame.new(0, -length / 2, 0)
+	-- Pivot at the top of the limb; negative angles raise it forward (-Z, the way the rig faces)
+	return base * CFrame.new(offset) * CFrame.Angles(-angle, 0, 0) * CFrame.new(0, -length / 2, 0)
 end
 
 local function poseRig(

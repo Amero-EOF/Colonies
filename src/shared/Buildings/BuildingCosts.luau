@@ -1,5 +1,6 @@
 --!strict
 
+const BuildingCostData = require(script.Parent.BuildingCostData)
 const BuildingTypes = require(script.Parent.BuildingTypes)
 
 type BuildingId = BuildingTypes.BuildingId
@@ -27,6 +28,13 @@ const OVERRIDES: { [string]: (level: number) -> Cost } = {
 		end
 		return cost
 	end,
+	-- The Crafting Bench is free to place (it's ready at once); its upgrades cost as usual
+	Workshop = function(level)
+		if level <= 1 then
+			return {}
+		end
+		return { Wood = 32 * (level - 1), Stone = 16 * (level - 1) }
+	end,
 	TownHall = function(level)
 		return { Wood = 48 * level, Stone = 32 * level }
 	end,
@@ -34,12 +42,22 @@ const OVERRIDES: { [string]: (level: number) -> Cost } = {
 
 const BuildingCosts = {}
 
-function BuildingCosts.Get(id: BuildingId, level: number): Cost
+-- Formula cost, ignoring the plugin-edited table in BuildingCostData
+function BuildingCosts.GetDefault(id: BuildingId, level: number): Cost
 	local override = OVERRIDES[id]
 	if override then
 		return override(level)
 	end
 	return { Wood = 32 + 32 * (level - 1), Stone = 16 + 16 * (level - 1) }
+end
+
+function BuildingCosts.Get(id: BuildingId, level: number): Cost
+	local levels = BuildingCostData[id]
+	local custom = levels and levels[level]
+	if custom then
+		return table.clone(custom)
+	end
+	return BuildingCosts.GetDefault(id, level)
 end
 
 return BuildingCosts

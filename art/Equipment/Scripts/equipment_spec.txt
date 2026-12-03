@@ -1,0 +1,113 @@
+# Equipment geometry (studs). 1 cube per line; mirrored copies (M) negate x and swap Right->Left in name/bodypart.
+# Tools: grip space, Handle centred at origin, shaft along +Y, striking edge toward -Z (front).
+# T <Type> <role> <Name> x0 y0 z0 x1 y1 z1      roles: grip handle head trim
+T Pickaxe grip Handle -0.11 -0.5 -0.11 0.11 0.5 0.11
+T Pickaxe handle Shaft -0.09 -0.75 -0.09 0.09 2.0 0.09
+T Pickaxe trim Cap -0.12 -0.87 -0.12 0.12 -0.73 0.12
+T Pickaxe trim Collar -0.14 1.95 -0.2 0.14 2.5 0.2
+T Pickaxe head ArmF -0.11 2.08 -0.75 0.11 2.4 -0.17
+T Pickaxe head ArmB -0.11 2.08 0.17 0.11 2.4 0.75
+T Pickaxe head TipF -0.08 1.98 -1.05 0.08 2.3 -0.73
+T Pickaxe head TipB -0.08 1.98 0.73 0.08 2.3 1.05
+T Pickaxe head PointF -0.05 1.88 -1.25 0.05 2.16 -1.03
+T Pickaxe head PointB -0.05 1.88 1.03 0.05 2.16 1.25
+T Axe grip Handle -0.11 -0.5 -0.11 0.11 0.5 0.11
+T Axe handle Shaft -0.09 -0.75 -0.09 0.09 2.3 0.09
+T Axe trim Cap -0.12 -0.87 -0.12 0.12 -0.73 0.12
+T Axe trim Collar -0.13 1.7 -0.17 0.13 2.35 0.17
+T Axe head Cheek -0.07 1.72 -0.75 0.07 2.28 -0.15
+T Axe head Bit -0.06 1.55 -1.0 0.06 2.42 -0.72
+T Axe trim Edge -0.035 1.5 -1.06 0.035 2.47 -0.97
+T Axe head Poll -0.1 1.85 0.15 0.1 2.2 0.38
+T Scythe grip Handle -0.11 -0.5 -0.11 0.11 0.5 0.11
+T Scythe handle Shaft -0.09 -0.75 -0.09 0.09 3.1 0.09
+T Scythe trim Cap -0.12 -0.87 -0.12 0.12 -0.73 0.12
+T Scythe trim NibArm 0.07 1.45 -0.06 0.47 1.6 0.06
+T Scythe grip NibHandle 0.45 1.3 -0.07 0.57 1.72 0.07
+T Scythe trim Collar -0.13 2.85 -0.15 0.13 3.2 0.15
+T Scythe head Blade1 -0.05 2.92 -0.7 0.05 3.14 -0.12
+T Scythe head Blade2 -0.045 2.84 -1.25 0.045 3.06 -0.68
+T Scythe head Blade3 -0.04 2.72 -1.7 0.04 2.94 -1.23
+T Scythe head Blade4 -0.035 2.56 -2.0 0.035 2.78 -1.68
+T Scythe head Blade5 -0.03 2.42 -2.18 0.03 2.6 -1.98
+T Sword grip Handle -0.08 -0.45 -0.08 0.08 0.45 0.08
+T Sword trim Pommel -0.13 -0.7 -0.13 0.13 -0.43 0.13
+T Sword trim Guard -0.12 0.43 -0.55 0.12 0.62 0.55
+T Sword head Blade -0.05 0.6 -0.16 0.05 2.75 0.16
+T Sword head Tip1 -0.045 2.73 -0.11 0.045 2.95 0.11
+T Sword head Tip2 -0.04 2.93 -0.055 0.04 3.08 0.055
+T Sword trim Fuller -0.06 0.75 -0.035 0.06 2.55 0.035
+# Armor: rig space of the default R15 block rig (HumanoidRootPart centre = origin, front -Z).
+# A <Slot> <role|texture> <BodyPart> <Name> x0 y0 z0 x1 y1 z1 [M]   roles: main accent
+A Helmet main Head Crown -0.66 1.92 -0.66 0.66 2.3 0.66
+A Helmet main Head Back -0.65 1.12 0.46 0.65 1.94 0.65
+A Helmet main Head RightSide 0.46 1.32 -0.64 0.64 1.94 0.5 M
+A Helmet accent Head Rim -0.69 1.88 -0.69 0.69 1.98 0.69
+A Chestplate main UpperTorso Body -1.0 -0.55 -0.58 1.0 1.04 0.58
+A Chestplate accent UpperTorso Collar -0.64 0.98 -0.62 0.64 1.12 0.6
+A Chestplate main RightUpperArm RightPauldron 0.95 0.72 -0.6 2.04 1.16 0.6 M
+A Chestplate accent UpperTorso Hem -1.03 -0.6 -0.61 1.03 -0.44 0.61
+A Leggings main LowerTorso Waist -1.03 -1.04 -0.56 1.03 -0.62 0.56
+A Leggings accent LowerTorso BeltStrap -1.05 -0.82 -0.58 1.05 -0.7 0.58
+A Leggings main RightUpperLeg RightThigh 0.0 -2.05 -0.53 1.02 -0.95 0.53 M
+A Leggings accent RightUpperLeg RightKnee 0.15 -2.08 -0.58 0.85 -1.78 -0.45 M
+A Boots main RightLowerLeg RightShin 0.0 -2.95 -0.54 1.04 -2.2 0.54 M
+A Boots accent RightLowerLeg RightCuff 0.0 -2.32 -0.57 1.07 -2.16 0.57 M
+A Boots main RightFoot RightFootBox 0.0 -3.22 -0.64 1.05 -2.86 0.56 M
+A Boots accent RightFoot RightSole 0.0 -3.26 -0.67 1.07 -3.14 0.58 M
+# E <Material> <Slot> <role|texture> <BodyPart> <Name> x0 y0 z0 x1 y1 z1 [M]
+E Wool Helmet main Head Puff -0.62 2.28 -0.62 0.62 2.38 0.62
+E Wool Helmet accent Head Pompom -0.2 2.36 -0.2 0.2 2.66 0.2
+E Wool Helmet main Head RightFlap 0.5 1.0 -0.3 0.7 1.4 0.25 M
+E Wool Chestplate main UpperTorso Roll1 -1.02 0.2 -0.63 1.02 0.42 0.62
+E Wool Chestplate main UpperTorso Roll2 -1.02 -0.25 -0.63 1.02 -0.05 0.62
+E Wool Chestplate main RightUpperArm RightPadPuff 1.1 1.12 -0.5 1.9 1.24 0.5 M
+E Wool Leggings main RightUpperLeg RightCuffW 0.01 -2.12 -0.57 1.05 -1.94 0.57 M
+E Wool Boots main RightLowerLeg RightFluff 0.01 -2.42 -0.6 1.1 -2.14 0.6 M
+E Leather Helmet accent Head Brim -0.62 1.86 -0.86 0.62 1.95 -0.6
+E Leather Helmet accent Head RightStrap 0.63 1.3 -0.1 0.67 1.9 0.1 M
+E Leather Helmet accent Head TopSeam -0.04 2.29 -0.67 0.04 2.33 0.67
+E Leather Chestplate accent UpperTorso RightBrace 0.35 -0.5 -0.61 0.55 1.07 0.61 M
+E Leather Chestplate iron UpperTorso Buckle -0.15 -0.62 -0.66 0.15 -0.4 -0.6
+E Leather Leggings iron LowerTorso BuckleL -0.14 -0.86 -0.62 0.14 -0.66 -0.56
+E Leather Leggings accent RightUpperLeg RightLace 1.0 -1.9 -0.2 1.04 -1.0 0.2 M
+E Leather Boots accent RightLowerLeg RightTongue 0.35 -2.9 -0.58 0.65 -2.3 -0.53 M
+E Leather Boots accent RightFoot RightToeCap 0.05 -3.18 -0.69 1.0 -2.9 -0.6 M
+E Wooden Helmet accent Head Crest -0.07 2.28 -0.72 0.07 2.48 0.72
+E Wooden Helmet accent Head RightBoard 0.62 1.4 -0.2 0.7 2.0 0.2 M
+E Wooden Chestplate accent UpperTorso Slat1 -0.98 0.55 -0.63 0.98 0.68 -0.56
+E Wooden Chestplate accent UpperTorso Slat2 -0.98 -0.15 -0.63 0.98 -0.02 -0.56
+E Wooden Chestplate iron UpperTorso Nail -0.06 0.25 -0.62 0.06 0.37 -0.56
+E Wooden Leggings accent LowerTorso RightFauld 0.05 -1.35 -0.63 0.85 -0.75 -0.57 M
+E Wooden Boots iron RightLowerLeg RightStrapW 0.02 -2.7 -0.57 1.06 -2.6 0.57 M
+E Bone Helmet bone Head RightHorn 0.64 1.98 -0.12 0.86 2.16 0.12 M
+E Bone Helmet bone Head RightHornTip 0.76 2.14 -0.08 0.9 2.46 0.08 M
+E Bone Helmet bone Head RightFang 0.3 1.76 -0.72 0.42 1.9 -0.62 M
+E Bone Helmet bone Head CenterFang -0.06 1.74 -0.73 0.06 1.9 -0.62
+E Bone Chestplate bone UpperTorso Rib1 -0.85 0.55 -0.65 0.85 0.67 -0.56
+E Bone Chestplate bone UpperTorso Rib2 -0.8 0.3 -0.65 0.8 0.42 -0.56
+E Bone Chestplate bone UpperTorso Rib3 -0.72 0.05 -0.65 0.72 0.17 -0.56
+E Bone Chestplate bone UpperTorso Sternum -0.08 -0.1 -0.67 0.08 0.95 -0.56
+E Bone Chestplate bone UpperTorso Spine -0.1 -0.5 0.56 0.1 1.0 0.64
+E Bone Leggings bone RightUpperLeg RightThighBone 0.85 -1.9 -0.15 1.06 -1.1 0.15 M
+E Bone Leggings bone LowerTorso Pelvis -0.5 -0.95 -0.63 0.5 -0.7 -0.57
+E Bone Boots bone RightLowerLeg RightShinBone 0.3 -2.85 -0.6 0.7 -2.3 -0.52 M
+E Bone Boots bone RightFoot RightClawA 0.15 -3.2 -0.76 0.35 -3.02 -0.62 M
+E Bone Boots bone RightFoot RightClawB 0.65 -3.2 -0.76 0.85 -3.02 -0.62 M
+E ReinforcedClay Helmet accent Head CrossBand -0.07 1.9 -0.7 0.07 2.33 0.7
+E ReinforcedClay Helmet accent Head CrossBand2 -0.71 2.24 -0.07 0.71 2.35 0.07
+E ReinforcedClay Helmet accent Head Stud -0.09 2.33 -0.09 0.09 2.42 0.09
+E ReinforcedClay Chestplate accent UpperTorso BandA -1.02 0.55 -0.61 1.02 0.67 0.61
+E ReinforcedClay Chestplate accent UpperTorso BandB -1.02 0.0 -0.61 1.02 0.12 0.61
+E ReinforcedClay Chestplate accent RightUpperArm RightPadBand 0.93 0.86 -0.62 2.06 0.96 0.62 M
+E ReinforcedClay Leggings accent RightUpperLeg RightBand 0.0 -1.62 -0.55 1.035 -1.5 0.55 M
+E ReinforcedClay Boots accent RightLowerLeg RightBandC 0.03 -2.68 -0.565 1.055 -2.56 0.565 M
+E Copper Helmet main Head NoseGuard -0.07 1.42 -0.74 0.07 1.97 -0.66
+E Copper Helmet main Head SpikeBase -0.16 2.28 -0.16 0.16 2.38 0.16
+E Copper Helmet accent Head Spike -0.06 2.36 -0.06 0.06 2.6 0.06
+E Copper Chestplate main UpperTorso Breast -0.75 0.1 -0.64 0.75 0.95 -0.56
+E Copper Chestplate accent UpperTorso Ridge -0.05 0.1 -0.67 0.05 0.95 -0.62
+E Copper Leggings main RightUpperLeg RightTasset 0.1 -1.6 -0.6 0.95 -1.0 -0.54 M
+E Copper Leggings accent LowerTorso Plate -0.3 -1.1 -0.63 0.3 -0.7 -0.55
+E Copper Boots main RightLowerLeg RightGreave 0.2 -2.9 -0.6 0.8 -2.25 -0.5 M
+E Copper Boots accent RightFoot RightToeCu 0.1 -3.17 -0.69 0.95 -2.92 -0.6 M

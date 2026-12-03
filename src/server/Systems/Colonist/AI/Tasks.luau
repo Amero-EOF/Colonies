@@ -8,8 +8,11 @@ const BehaviorTree = require(script.Parent.BehaviorTree5)
 const BuildingUnlocks = require(Shared.Buildings.BuildingUnlocks)
 const ColonistTypes = require(Shared.Colonist.ColonistTypes)
 const ColonyTypes = require(Shared.Colony.ColonyTypes)
+const EquipmentData = require(Shared.Equipment.EquipmentData)
+const InventoryTypes = require(Shared.Inventory.InventoryTypes)
 const Agent = require(script.Parent.Agent)
 const Navigation = require(script.Parent.Parent.Components.Navigation)
+const Equipment = require(script.Parent.Parent.Parent.Equipment.Components.Equipment)
 
 type Action = ColonistTypes.Action
 type Agent = Agent.Agent
@@ -24,6 +27,7 @@ Tasks.RUNNING = 3
 const SUCCESS, FAIL, RUNNING = 1, 2, 3
 
 type Status = string | (agent: Agent) -> string
+type ActionSource = Action | (agent: Agent) -> Action
 type Target = (agent: Agent, now: number) -> (Vector3?, Vector3?)
 
 local function resolve(status: Status, agent: Agent): string
@@ -84,6 +88,24 @@ function Tasks.SpotOf(
 	return Navigation.GetDoor(saved), Navigation.GetCentre(saved)
 end
 
+-- Plot-local CFrame (with its height) of this colonist's own authored spot of a building, or nil
+function Tasks.SpotCFrameOf(
+	agent: Agent,
+	id: string?,
+	spot: string,
+	share: ("Home" | "Workplace")?
+): CFrame?
+	local saved = Tasks.GetBuilding(agent, id)
+	if not saved or not id then
+		return nil
+	end
+	return Navigation.GetSpotCFrame(
+		saved,
+		spot,
+		if share then getShareIndex(agent, share, id) else 1
+	)
+end
+
 -- Where a worker stands while working at its workplace
 function Tasks.WorkSpot(agent: Agent): (Vector3?, Vector3?)
 	return Tasks.SpotOf(agent, agent.Colonist.Workplace, "Work", "Workplace")
@@ -140,11 +162,73 @@ function Tasks.MoveTo(getTarget: Target, status: Status)
 	})
 end
 
--- Plays `action` for a random time between min and max seconds, then succeeds
-function Tasks.Wait(minTime: number, maxTime: number, action: Action, status: Status)
+-- Plays `action` (or the one a function picks for this colonist) for a random time between
+-- min and max seconds, then succeeds
+function Tasks.Wait(minTime: number, maxTime: number, action: ActionSource, status: Status)
 	return BehaviorTree.Task({
 		start = function(agent: Agent, now: number)
 			agent.Blackboard.WaitUntil = now + agent.Context.Random:NextNumber(minTime, maxTime)
+			agent.Status = resolve(status, agent)
+			local chosen: Action = if type(action) == "function" then action(agent) else action
+			Agent.SetAction(agent, chosen, agent.Motion.LookAt, now)
+		end,
+		run = function(agent: Agent, now: number)
+			return if now >= agent.Blackboard.WaitUntil then SUCCESS else RUNNING
+		end,
+	})
+end
+
+-- Where a colonist picks up his job's tool when his tool slot is empty: what he carries, his
+-- workplace's storage, then the town hall storage
+local function getToolSources(agent: Agent): { InventoryTypes.Bag }
+	local data = agent.Context.Data
+	local sources = { agent.Colonist.Carried }
+	local workplace = agent.Colonist.Workplace
+	local hutStorage = if workplace then data.HutStorage[tostring(workplace)] else nil
+	if hutStorage then
+		table.insert(sources, hutStorage)
+	end
+	if data.Storage then
+		table.insert(sources, data.Storage)
+	end
+	return sources
+end
+
+-- One use of the colonist's tool of `kind` (his job's tool when nil): returns the speed
+-- multiplier (1 without one). Logs when it breaks.
+function Tasks.UseTool(agent: Agent, kind: EquipmentData.ToolKind?): number
+	local toolKind: EquipmentData.ToolKind? = kind or EquipmentData.GetJobTool(agent.Colonist.Job)
+	if not toolKind then
+		return 1
+	end
+	local speed, broken = Equipment.UseTool(
+		agent.Colonist.Equipment,
+		toolKind :: EquipmentData.ToolKind,
+		getToolSources(agent)
+	)
+	if broken then
+		local tool = EquipmentData.GetTool(broken)
+		agent.Context.Log(
+			`{agent.Colonist.Name}'s {if tool then tool.DisplayName else broken} broke`
+		)
+	end
+	return speed
+end
+
+-- Tasks.Wait for work done with a tool: the matching tool (fetched from storage when his tool
+-- slot is empty) makes it faster and wears down; without one he works at base speed
+function Tasks.ToolWait(
+	minTime: number,
+	maxTime: number,
+	action: Action,
+	status: Status,
+	kind: EquipmentData.ToolKind?
+)
+	return BehaviorTree.Task({
+		start = function(agent: Agent, now: number)
+			local speed = Tasks.UseTool(agent, kind)
+			agent.Blackboard.WaitUntil = now
+				+ agent.Context.Random:NextNumber(minTime, maxTime) / speed
 			agent.Status = resolve(status, agent)
 			Agent.SetAction(agent, action, agent.Motion.LookAt, now)
 		end,
@@ -154,12 +238,14 @@ function Tasks.Wait(minTime: number, maxTime: number, action: Action, status: St
 	})
 end
 
--- Plays `action` until the brain switches mode (sleeping, mourning)
-function Tasks.Hold(action: Action, status: Status)
+-- Plays `action` until the brain switches mode (sleeping, mourning), at the CFrame `getPose`
+-- returns if any (lying in a bed)
+function Tasks.Hold(action: Action, status: Status, getPose: ((agent: Agent) -> CFrame?)?)
 	return BehaviorTree.Task({
 		start = function(agent: Agent, now: number)
 			agent.Status = resolve(status, agent)
-			Agent.SetAction(agent, action, agent.Motion.LookAt, now)
+			local pose = if getPose then getPose(agent) else nil
+			Agent.SetAction(agent, action, agent.Motion.LookAt, now, pose)
 		end,
 		run = function()
 			return RUNNING

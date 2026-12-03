@@ -1,0 +1,6 @@
+{
+	"name": "ColoniesWeather",
+	"tree": {
+		"$path": "WeatherPlugin.server.luau"
+	}
+}

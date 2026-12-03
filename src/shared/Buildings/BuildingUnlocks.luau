@@ -14,23 +14,72 @@ BuildingUnlocks.MAX_LEVEL = 5
 -- Every other building goes from 1 to 6
 BuildingUnlocks.BUILDING_MAX_LEVEL = 6
 
--- A colony starts with only the Builder's Hut unlocked. The Town Hall unlocks once the
--- Builder's Hut is built; everything else unlocks by Town Hall level.
+-- A colony starts with only the Crafting Bench (Workshop) unlocked. The Builder's Hut unlocks
+-- once the bench is placed, the Town Hall once the Builder's Hut is built; everything else
+-- unlocks by Town Hall level.
 function BuildingUnlocks.IsUnlocked(
 	id: BuildingId,
 	townHallLevel: number,
-	builderHutLevel: number
+	builderHutLevel: number,
+	benchLevel: number
 ): boolean
+	if id == "BuilderHut" then
+		return benchLevel >= 1
+	end
 	if id == "TownHall" then
 		return builderHutLevel >= 1
 	end
 	return BuildingData[id].UnlockLevel <= townHallLevel
 end
 
+-- Where a building sits in the starting progression (bench, then hut, then hall); later
+-- buildings share the last rank and sort by unlock level
+const START_ORDER: { [BuildingId]: number } = { Workshop = 1, BuilderHut = 2, TownHall = 3 }
+function BuildingUnlocks.GetStartOrder(id: BuildingId): number
+	return START_ORDER[id] or 4
+end
+
+-- Raids only come once the colony can defend itself (the Guard Tower is unlocked)
+function BuildingUnlocks.AreRaidsUnlocked(buildings: { SavedBuilding }): boolean
+	return BuildingUnlocks.IsUnlocked(
+		"GuardTower",
+		BuildingUnlocks.GetLevel(buildings, "TownHall"),
+		BuildingUnlocks.GetLevel(buildings, "BuilderHut"),
+		BuildingUnlocks.GetLevel(buildings, "Workshop")
+	)
+end
+
+-- Most of this building the colony may have right now (nil = no limit)
+function BuildingUnlocks.GetLimit(buildings: { SavedBuilding }, id: BuildingId): number?
+	local info = BuildingData[id]
+	if info.LimitPerTier then
+		return info.LimitPerTier * BuildingUnlocks.GetLevel(buildings, "TownHall")
+	end
+	return info.Limit
+end
+
+-- Whether the colony already has as many of this building as its limit allows
+function BuildingUnlocks.IsAtLimit(buildings: { SavedBuilding }, id: BuildingId): boolean
+	local limit = BuildingUnlocks.GetLimit(buildings, id)
+	if not limit then
+		return false
+	end
+	local count = 0
+	for _, saved in buildings do
+		if saved.Id == id then
+			count += 1
+		end
+	end
+	return count >= limit
+end
+
 -- Why a building can't be placed yet (for menus)
 function BuildingUnlocks.GetLockReason(id: BuildingId): string
 	if id == "TownHall" then
 		return "Needs a built Builder's Hut"
+	end
+	if id == "BuilderHut" then
+		return "Needs a Crafting Bench"
 	end
 	return `Needs Town Hall level {BuildingData[id].UnlockLevel}`
 end
@@ -74,18 +123,26 @@ function BuildingUnlocks.IsTownHallBuilt(buildings: { SavedBuilding }): boolean
 end
 
 -- Where colony life gathers: the Town Hall once it's built, the Spire before that (colonists
--- eat and sleep around it; colony storage and the mailbox are reached there)
+-- eat and sleep around it; the mailbox is reached there)
 function BuildingUnlocks.GetHubId(buildings: { SavedBuilding }): BuildingId
 	return if BuildingUnlocks.IsTownHallBuilt(buildings) then "TownHall" else "Spire"
 end
 
 -- Whether the player reaches colony storage at this building: built Storage buildings (Town
--- Hall, Warehouse), and the Spire until the Town Hall is built
-function BuildingUnlocks.IsStorageSpot(saved: SavedBuilding, townHallBuilt: boolean): boolean
+-- Hall, Warehouse). The Spire never holds colony storage.
+function BuildingUnlocks.IsStorageSpot(saved: SavedBuilding, _townHallBuilt: boolean): boolean
 	if BuildingData[saved.Id].Components.Storage then
 		return BuildingUnlocks.IsBuilt(saved.Id, saved.Level)
 	end
-	return saved.Id == "Spire" and not townHallBuilt
+	return false
+end
+
+-- Highest level a building ever reaches (its MaxLevel, else BUILDING_MAX_LEVEL)
+function BuildingUnlocks.GetLevelCap(id: BuildingId): number
+	if id == "TownHall" then
+		return BuildingUnlocks.MAX_LEVEL
+	end
+	return BuildingData[id].MaxLevel or BuildingUnlocks.BUILDING_MAX_LEVEL
 end
 
 -- Other buildings can be one level above the Town Hall (so the Builder's Hut reaches level 1
@@ -95,7 +152,7 @@ function BuildingUnlocks.GetMaxLevel(id: BuildingId, townHallLevel: number): num
 		return BuildingUnlocks.MAX_LEVEL
 	end
 
-	return math.min(townHallLevel + 1, BuildingUnlocks.BUILDING_MAX_LEVEL)
+	return math.min(townHallLevel + 1, BuildingUnlocks.GetLevelCap(id))
 end
 
 -- Whether a building can go up one level, and the reason shown to the player if not.
@@ -112,7 +169,7 @@ function BuildingUnlocks.CanUpgrade(
 
 	local maxLevel = BuildingUnlocks.GetMaxLevel(id, townHallLevel)
 	if level >= maxLevel then
-		if id == "TownHall" or level >= BuildingUnlocks.BUILDING_MAX_LEVEL then
+		if level >= BuildingUnlocks.GetLevelCap(id) then
 			return false, "Max level"
 		end
 		return false, `Needs Town Hall level {level}`

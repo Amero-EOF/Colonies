@@ -4,11 +4,14 @@ const Players = game:GetService("Players")
 const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const ServerStorage = game:GetService("ServerStorage")
 
-const ResourceData = require(ReplicatedStorage.Shared.Resources.ResourceData)
+const Net = require(ReplicatedStorage.Packages.Net)
 const InventoryTypes = require(ReplicatedStorage.Shared.Inventory.InventoryTypes)
 const ItemsList = require(ReplicatedStorage.Shared.Inventory.ItemsList)
+const EquipmentData = require(ReplicatedStorage.Shared.Equipment.EquipmentData)
+const EquipmentVisuals = require(ReplicatedStorage.Shared.Equipment.EquipmentVisuals)
+const RaidData = require(ReplicatedStorage.Shared.Raid.RaidData)
+const Bag = require(script.Parent.Parent.Inventory.Components.Bag)
 
-type ToolInfo = ResourceData.ToolInfo
 type BagData = InventoryTypes.Bag
 
 const HANDLE_COLOR = Color3.fromRGB(105, 64, 40)
@@ -16,6 +19,9 @@ const HEAD_COLOR = Color3.fromRGB(150, 150, 150)
 const SCROLL_COLOR = Color3.fromRGB(236, 222, 180)
 -- Attribute on Tools made from inventory items (the client finds the held Work Scroll by it)
 const ITEM_ATTRIBUTE = "ItemType"
+-- Other clients only animate swings this close to the swinger (their own cut-off is 200 studs
+-- from the camera, ColonistView's ANIMATE_RANGE)
+const SWING_BROADCAST_RANGE = 250
 
 const ToolController = {}
 
@@ -23,58 +29,8 @@ local started = false
 
 -- Holdable item types each player's backpack holds, from the last SyncItems
 const heldItems: { [Player]: { [string]: boolean } } = {}
-
--- Clone of ServerStorage.Tools.<Id>, or a placeholder handle with a head
-local function createTool(info: ToolInfo): Tool
-	local folder = ServerStorage:FindFirstChild("Tools")
-	local template = folder and folder:FindFirstChild(info.Id)
-
-	local tool: Tool
-	if template and template:IsA("Tool") then
-		tool = template:Clone()
-	else
-		tool = Instance.new("Tool")
-
-		local handle = Instance.new("Part")
-		handle.Name = "Handle"
-		handle.Size = Vector3.new(0.4, 4, 0.4)
-		handle.Color = HANDLE_COLOR
-		handle.CanCollide = false
-		handle.Parent = tool
-
-		local head = Instance.new("Part")
-		head.Name = "Head"
-		head.Size = if info.Type == "Axe"
-			then Vector3.new(0.4, 1.2, 1.6)
-			else Vector3.new(0.4, 0.6, 3)
-		head.Color = HEAD_COLOR
-		head.CanCollide = false
-		head.Massless = true
-		head.CFrame = handle.CFrame * CFrame.new(0, 1.6, 0)
-		head.Parent = tool
-
-		local weld = Instance.new("WeldConstraint")
-		weld.Part0 = handle
-		weld.Part1 = head
-		weld.Parent = handle
-	end
-
-	tool.Name = info.Name
-	tool.CanBeDropped = false
-	tool:SetAttribute("ToolId", info.Id)
-
-	return tool
-end
-
-local function giveStarterTools(player: Player)
-	local backpack = player:WaitForChild("Backpack")
-	for _, id in ResourceData.STARTER_TOOLS do
-		local info = ResourceData.TOOLS[id]
-		if info and not backpack:FindFirstChild(info.Name) then
-			createTool(info).Parent = backpack
-		end
-	end
-end
+-- os.clock() of each player's last broadcast swing
+const lastSwing: { [Player]: number } = {}
 
 local function weld(part0: BasePart, part1: BasePart)
 	local constraint = Instance.new("WeldConstraint")
@@ -95,13 +51,57 @@ local function addPart(tool: Tool, name: string, size: Vector3, color: Color3, c
 	return part
 end
 
+-- A crafted tool was clicked (Tool.Activated replicates to the server): tells the other nearby
+-- clients to play its swing, which the swinger's client (ToolAnimations) already plays. The clip
+-- and speed come from the tool's EquipmentData, never the client, and swings are capped at the
+-- raid attack cooldown (shortened by the tool's speed, as AttackRaider does for swords).
+local function onSwing(tool: Tool, info: EquipmentData.ToolInfo)
+	local character = tool.Parent
+	local player = if character then Players:GetPlayerFromCharacter(character) else nil
+	if not player or not character or player.Character ~= character then
+		return
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or humanoid.Health <= 0 or not root or not root:IsA("BasePart") then
+		return
+	end
+	local now = os.clock()
+	local last = lastSwing[player]
+	local cooldown = RaidData.PLAYER_ATTACK_COOLDOWN / info.Speed
+	if last and now - last < cooldown - RaidData.ATTACK_COOLDOWN_TOLERANCE then
+		return
+	end
+	lastSwing[player] = now
+
+	local remote = Net:RemoteEvent("ToolSwing")
+	local position = root.Position
+	for _, other in Players:GetPlayers() do
+		local otherCharacter = other.Character
+		local otherRoot = otherCharacter and otherCharacter:FindFirstChild("HumanoidRootPart")
+		if
+			other ~= player
+			and otherRoot
+			and otherRoot:IsA("BasePart")
+			and (otherRoot.Position - position).Magnitude < SWING_BROADCAST_RANGE
+		then
+			remote:FireClient(other, character, info.Animation, info.Speed)
+		end
+	end
+end
+
 -- Clone of ServerStorage.Tools.<ItemType>, or a placeholder look (shovel or rolled scroll)
 local function createItemTool(itemType: string, name: string): Tool
 	local folder = ServerStorage:FindFirstChild("Tools")
 	local template = folder and folder:FindFirstChild(itemType)
 
 	local tool: Tool
-	if template and template:IsA("Tool") then
+	-- Crafted tools use their model from ReplicatedStorage.Assets.Equipment when there is one
+	local equipment = EquipmentData.GetTool(itemType)
+	local built = if equipment then EquipmentVisuals.BuildTool(itemType, name) else nil
+	if built then
+		tool = built
+	elseif template and template:IsA("Tool") then
 		tool = template:Clone()
 	else
 		tool = Instance.new("Tool")
@@ -126,7 +126,25 @@ local function createItemTool(itemType: string, name: string): Tool
 				rod.Shape = Enum.PartType.Cylinder
 				weld(handle, rod)
 			end
-		elseif itemType == "Sword" then
+		elseif itemType == "ItemCompass" then
+			-- Flat brass disc with a red needle on its face
+			local handle = addPart(
+				tool,
+				"Handle",
+				Vector3.new(0.2, 1, 1),
+				HEAD_COLOR,
+				CFrame.Angles(0, 0, math.pi / 2)
+			)
+			handle.Shape = Enum.PartType.Cylinder
+			local needle = addPart(
+				tool,
+				"Needle",
+				Vector3.new(0.1, 0.05, 0.8),
+				Color3.fromRGB(200, 50, 40),
+				handle.CFrame * CFrame.new(0.12, 0, 0)
+			)
+			weld(handle, needle)
+		elseif itemType == "Sword" or (equipment and equipment.Kind == "Sword") then
 			-- Short grip, a crossguard and a long blade above it
 			local handle =
 				addPart(tool, "Handle", Vector3.new(0.3, 1.2, 0.3), HANDLE_COLOR, CFrame.new())
@@ -164,6 +182,11 @@ local function createItemTool(itemType: string, name: string): Tool
 	tool.Name = name
 	tool.CanBeDropped = false
 	tool:SetAttribute(ITEM_ATTRIBUTE, itemType)
+	if equipment then
+		tool.Activated:Connect(function()
+			onSwing(tool, equipment)
+		end)
+	end
 
 	return tool
 end
@@ -217,32 +240,96 @@ local function applyHeldItems(player: Player)
 	end
 end
 
+-- Holds an item Tool (parents it to the character) or puts it away; nil puts any away. The
+-- hotbar is hidden, so this is the only way Tools reach the hand
+local function hold(player: Player, itemType: string?)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return
+	end
+	humanoid:UnequipTools()
+	local tool = if itemType then getItemTools(player)[itemType] else nil
+	if tool then
+		humanoid:EquipTool(tool)
+	end
+end
+
+-- The sword worn in the equipment slot, held whenever nothing else is
+local function swordOf(player: Player): string?
+	const owned: { [string]: boolean } = heldItems[player] or {}
+	for itemType in owned do
+		local info = EquipmentData.GetTool(itemType)
+		if info and info.Kind == "Sword" then
+			return itemType
+		end
+	end
+	return nil
+end
+
 local function onPlayerAdded(player: Player)
 	player.CharacterAdded:Connect(function()
-		giveStarterTools(player)
 		applyHeldItems(player)
+		local sword = swordOf(player)
+		if sword then
+			task.defer(hold, player, sword)
+		end
 	end)
 
 	if player.Character then
-		giveStarterTools(player)
 		applyHeldItems(player)
 	end
 end
 
 -- One hotbar Tool per holdable item type (Landscaping Shovel, Work Scroll...) in the
 -- player's backpack bag; called whenever the colony state is synced
-function ToolController.SyncItems(player: Player, backpack: BagData?)
+-- Item Tools follow what the player owns: the sword in the equipment slot, plus holdable
+-- non-equipment items (Work Scroll, Item Compass, shovel) in the backpack. Gathering tools
+-- and fishing rods stay plain inventory items
+function ToolController.SyncItems(player: Player, backpack: BagData?, equipment: BagData?)
 	local owned: { [string]: boolean } = {}
 	if backpack then
 		for _, stack in backpack.Items do
 			local itemType = ItemsList.GetItemName(stack.UniqueID)
-			if itemType and ItemsList.IsHoldable(stack.UniqueID) then
+			if
+				itemType
+				and ItemsList.IsHoldable(stack.UniqueID)
+				and not EquipmentData.GetTool(itemType)
+			then
 				owned[itemType] = true
 			end
 		end
 	end
+	local swordStack = if equipment then Bag.GetStack(equipment, EquipmentData.TOOL_SLOT) else nil
+	local sword = if swordStack then ItemsList.GetItemName(swordStack.UniqueID) else nil
+	const swordInfo = EquipmentData.GetTool(sword)
+	if sword and swordInfo and swordInfo.Kind == "Sword" then
+		owned[sword] = true
+	end
 	heldItems[player] = owned
 	applyHeldItems(player)
+
+	local character = player.Character
+	local current = character and character:FindFirstChildOfClass("Tool")
+	if not current and sword and owned[sword] then
+		hold(player, sword)
+	end
+end
+
+-- Double-clicking a holdable in the backpack: hold it, or put it back (the sword returns)
+local function onToggleHeld(player: Player, itemType: unknown)
+	const owned: { [string]: boolean } = heldItems[player] or {}
+	if typeof(itemType) ~= "string" or not owned[itemType] then
+		return
+	end
+	local character = player.Character
+	local current = character and character:FindFirstChildOfClass("Tool")
+	if current and current:GetAttribute("ItemType") == itemType then
+		local sword = swordOf(player)
+		hold(player, if sword ~= itemType then sword else nil)
+	else
+		hold(player, itemType)
+	end
 end
 
 function ToolController.Start()
@@ -251,9 +338,12 @@ function ToolController.Start()
 	end
 	started = true
 
+	Net:RemoteEvent("ToolSwing")
+	Net:Connect("ToggleHeld", onToggleHeld)
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(function(player)
 		heldItems[player] = nil
+		lastSwing[player] = nil
 	end)
 	for _, player in Players:GetPlayers() do
 		task.spawn(onPlayerAdded, player)

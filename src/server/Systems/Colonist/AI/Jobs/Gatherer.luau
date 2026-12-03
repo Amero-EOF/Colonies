@@ -311,7 +311,14 @@ function Gatherer.NodeFor(kind: string): () -> any
 			Tasks.MoveTo(function(agent: Agent)
 				return nodeSpot(agent, info, agent.Blackboard.YardNode)
 			end, info.WalkStatus),
-			Tasks.Wait(info.WorkTime, info.WorkTime, "Work", info.WorkStatus),
+			-- Axe for trees, pickaxe for rocks
+			Tasks.ToolWait(
+				info.WorkTime,
+				info.WorkTime,
+				"Work",
+				info.WorkStatus,
+				if info.Kind == "Rocks" then "Pickaxe" else "Axe"
+			),
 			Tasks.Do(function(agent: Agent, now: number)
 				return harvest(agent, now, info)
 			end),
@@ -332,7 +339,7 @@ function Gatherer.NodeFor(kind: string): () -> any
 						Tasks.MoveTo(hutDoor, function(agent: Agent)
 							return `Hauling {describeCarried(agent, info)} to the {info.HomeName}`
 						end),
-						Tasks.Wait(STORE_TIME, STORE_TIME, "Idle", function(agent: Agent)
+						Tasks.Wait(STORE_TIME, STORE_TIME, "Carry", function(agent: Agent)
 							return `Storing {describeCarried(agent, info)}`
 						end),
 						Tasks.Do(function(agent: Agent)
@@ -347,7 +354,7 @@ function Gatherer.NodeFor(kind: string): () -> any
 						Tasks.MoveTo(function(agent: Agent, now: number)
 							return idleSpot(agent, now, info)
 						end, waitStatus),
-						Tasks.Wait(IDLE_TIME, IDLE_TIME, "Idle", waitStatus),
+						Tasks.Wait(IDLE_TIME, IDLE_TIME, "Wait", waitStatus),
 					},
 				}),
 			},

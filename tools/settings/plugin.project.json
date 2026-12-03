@@ -1,0 +1,6 @@
+{
+	"name": "ColoniesSettings",
+	"tree": {
+		"$path": "SettingsPlugin.server.luau"
+	}
+}

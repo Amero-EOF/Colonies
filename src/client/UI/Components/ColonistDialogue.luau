@@ -9,6 +9,7 @@ const vide = require(Packages.vide)
 const Net = require(Packages.Net)
 const ColonistTypes = require(Shared.Colonist.ColonistTypes)
 const Conversation = require(Shared.Colonist.Conversation)
+const ProfessionData = require(Shared.Profession.ProfessionData)
 const ColonistStore = require(script.Parent.Parent.Parent.Colony.ColonistStore)
 const ColonyStore = require(script.Parent.Parent.Parent.Colony.ColonyStore)
 
@@ -122,7 +123,11 @@ local function portrait(id: number)
 
 	local clone = rig:Clone()
 	for _, descendant in clone:GetDescendants() do
-		if descendant:IsA("BillboardGui") or descendant:IsA("ProximityPrompt") then
+		if
+			descendant:IsA("BillboardGui")
+			or descendant:IsA("ProximityPrompt")
+			or descendant:IsA("ClickDetector")
+		then
 			descendant:Destroy()
 		end
 	end
@@ -167,6 +172,17 @@ local function choices(open: OpenDialogue): { Instance }
 			items,
 			button(if pending then "Decline quest" else "Abandon quest", 11, RED_BUTTON, function()
 				request(open, "ColonistQuest", "Decline")
+			end)
+		)
+	end
+
+	-- The server answers in character (already known, no free slot, can't be taught)
+	local teaches = if dialogue.Teaches then ProfessionData.Get(dialogue.Teaches) else nil
+	if teaches then
+		table.insert(
+			items,
+			button(`Teach me {teaches.Name}`, 15, GREEN_BUTTON, function()
+				request(open, "LearnProfession", nil)
 			end)
 		)
 	end

@@ -38,7 +38,10 @@ return table.freeze({
 	SATURATION_PER_DAY = 10,
 	-- Below this a colonist goes to the Town Hall to eat Food from colony storage
 	HUNGRY_AT = 8,
+	-- Saturation per Food item (items may set their own: ItemMetadata.Saturation)
 	FOOD_SATURATION = 5,
+	-- How long a food's SpeedBoost lasts after eating
+	FOOD_BOOST_TIME = DayCycle.Hours(8),
 	EAT_TIME = 3,
 	-- Food a colonist accepts from the player and carries; eaten on the spot when hungry
 	FOOD_CARRY = 5,
@@ -85,17 +88,18 @@ return table.freeze({
 	-- Seconds everyone spends at a funeral
 	FUNERAL_TIME = DayCycle.Hours(6),
 
-	-- Seconds between arrivals while there's a free bed
-	ARRIVAL_INTERVAL = DayCycle.Hours(3),
+	-- Seconds between top-up arrivals while the colony is below its base population
+	-- (Population.GetBasePopulation); past that it only grows by births
+	ARRIVAL_INTERVAL = DayCycle.DAY_LENGTH,
 	-- Each morning: chance two single adults sharing a home marry, and a married couple has a child
 	MARRIAGE_CHANCE = 0.35,
 	BIRTH_CHANCE = 0.25,
 	CHILD_GROWUP_DAYS = 3,
 	MAX_DEPARTED = 100,
 
-	-- Builder: seconds per part = (BASE + PER_UNIT * materials) / (1 + Adaptability / ADAPTABILITY_SCALE)
-	BUILD_PART_TIME = 1,
-	BUILD_TIME_PER_UNIT = 0.25,
+	-- Builder: seconds per part = PART_TIMES[target level] / (1 + Adaptability / ADAPTABILITY_SCALE),
+	-- fixed per tier (fast -> slow); a building's PartTimes overrides it. Scaled with DayCycle.TIME_SCALE
+	BUILD_PART_TIMES = table.freeze({ 4, 6, 8, 11, 14, 18 }),
 	ADAPTABILITY_SCALE = 50,
 
 	MALE_NAMES = table.freeze({

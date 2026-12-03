@@ -4,6 +4,7 @@ const BuildingTypes = require(script.Parent.Parent.Buildings.BuildingTypes)
 const ColonistTypes = require(script.Parent.Parent.Colonist.ColonistTypes)
 const FarmData = require(script.Parent.Parent.Farm.FarmData)
 const InventoryTypes = require(script.Parent.Parent.Inventory.InventoryTypes)
+const ProfessionTypes = require(script.Parent.Parent.Profession.ProfessionTypes)
 const YardData = require(script.Parent.Parent.Yard.YardData)
 
 type BuildingId = BuildingTypes.BuildingId
@@ -93,11 +94,16 @@ export type ColonyData = {
 	Buildings: { SavedBuilding },
 	-- The player's bags; Bags[1] is the backpack
 	Inventory: InventoryTypes.Inventory,
+	-- Armor the player wears (EquipmentData.ARMOR_SLOTS)
+	Equipment: InventoryTypes.Bag,
 	-- Colony storage, deposited into at the Town Hall or Warehouse (at the Spire until the
 	-- Town Hall is built)
 	Storage: InventoryTypes.Bag,
 	-- Storage owned by worker buildings (WorkerStorage component), by building id
 	HutStorage: { [string]: InventoryTypes.Bag },
+	-- The player's own storage (PrivateStorage component: Royal Vault), by building id. Kept out
+	-- of HutStorage so colonists, couriers, work orders and food lookups never see it.
+	PrivateStorage: { [string]: InventoryTypes.Bag },
 	-- Crop fields of buildings with a Field component, by building id; index = wedge (1-6)
 	Fields: { [string]: { FarmData.Plot } },
 	-- Resource nodes of buildings with a Yard component, by building id; index = node (YardData)
@@ -114,8 +120,14 @@ export type ColonyData = {
 	-- Town Hall mailbox, oldest first; no capacity limit
 	Mail: { Mail },
 	NextMailId: number,
+	-- The player's money in copper (Shared.Currency.Currency splits it into p/g/s/c)
+	Coins: number,
 	-- Raid schedule; nil in saves from before raids (RaidController fills it in)
 	Raid: RaidSchedule?,
+	-- Food item id colonists eat first while storage has it (set at the Granary); nil = none
+	PreferredFood: number?,
+	-- The player's learned professions with their XP and research (ProfessionController)
+	Professions: ProfessionTypes.State,
 	-- Save format version (ColonyController's migrate); nil in saves from before versioning
 	Version: number?,
 }

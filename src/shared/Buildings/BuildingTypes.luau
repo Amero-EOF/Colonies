@@ -28,6 +28,8 @@ export type BuildingId =
 	| "ForesterHut"
 	| "Gatehouse"
 	| "GlassblowerHut"
+	| "Granary"
+	| "Barbershop"
 	| "Graveyard"
 	| "GuardTower"
 	| "Hospital"
@@ -52,7 +54,9 @@ export type BuildingId =
 	| "Tavern"
 	| "TownHall"
 	| "University"
+	| "Vault"
 	| "Warehouse"
+	| "Workshop"
 
 -- Townspeople jobs that work at this building
 export type WorkplaceComponent = {
@@ -73,8 +77,19 @@ export type HousingComponent = {
 	CapacityByLevel: { number }?,
 }
 
+-- Its workers live here instead of in a house (MineColonies: guard towers, Archery, Combat
+-- Academy), so hiring one frees their house bed for a newcomer or a child
+export type QuartersComponent = {}
+
 -- The building's own storage (e.g. Builder's Hut materials); the player delivers into it
 export type WorkerStorageComponent = {
+	-- Bag item type from ItemsList (its size comes from BagSizes)
+	BagItem: string,
+}
+
+-- The player's own storage (Royal Vault), kept apart from colony and hut storage
+-- (ColonyData.PrivateStorage) so no colonist job, work order or food lookup ever sees it
+export type PrivateStorageComponent = {
 	-- Bag item type from ItemsList (its size comes from BagSizes)
 	BagItem: string,
 }
@@ -90,15 +105,21 @@ export type YardComponent = {
 	Kind: string,
 }
 
+-- Players craft recipes here; a recipe of tier N needs the building at level N or higher
+export type CraftingComponent = {}
+
 -- A building is composed of the components it has; absent components are nil
 export type BuildingComponents = {
 	Workplace: WorkplaceComponent?,
 	Storage: StorageComponent?,
 	Teleporter: TeleporterComponent?,
 	Housing: HousingComponent?,
+	Quarters: QuartersComponent?,
 	WorkerStorage: WorkerStorageComponent?,
+	PrivateStorage: PrivateStorageComponent?,
 	Field: FieldComponent?,
 	Yard: YardComponent?,
+	Crafting: CraftingComponent?,
 }
 
 export type BuildingInfo = {
@@ -107,6 +128,16 @@ export type BuildingInfo = {
 	Description: string,
 	-- Town Hall level required before this building can be built
 	UnlockLevel: number,
+	-- Most a colony can have (nil = no limit)
+	Limit: number?,
+	-- Copies allowed per Town Hall level (max = this x Town Hall level; overrides Limit)
+	LimitPerTier: number?,
+	-- Highest level it can be upgraded to (nil = BuildingUnlocks.BUILDING_MAX_LEVEL)
+	MaxLevel: number?,
+	-- Extra line per level for the build menu's tier list (index = level)
+	TierNotes: { string }?,
+	-- Seconds per placed part per level, fast -> slow (index = level; nil = ColonistData.BUILD_PART_TIMES)
+	PartTimes: { number }?,
 	Components: BuildingComponents,
 }
 

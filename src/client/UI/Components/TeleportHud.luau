@@ -20,12 +20,11 @@ const cleanup = vide.cleanup
 const RETURN_KEY = Enum.KeyCode.H
 const TEXT_COLOR = Color3.new(1, 1, 1)
 
--- Return home button (H) plus the teleport channel bar and cooldown
+-- Return home key (H; the hotbar has the button) plus the teleport channel bar
 local function TeleportHud()
 	local channelEnd = attributeSource("TeleportChannelEnd")
 	-- Seconds before launch; differs between Spire travel and return home
 	local channelTime = attributeSource("TeleportChannelTime")
-	local readyAt = attributeSource("TeleportReadyAt")
 	local now = source(workspace:GetServerTimeNow())
 	local message = ColonyStore.Message
 
@@ -59,11 +58,6 @@ local function TeleportHud()
 	local channelling = function(): boolean
 		local ends = channelEnd()
 		return ends ~= nil and ends > now()
-	end
-
-	local cooldownLeft = function(): number
-		local ready = readyAt()
-		return if ready then math.max(math.ceil(ready - now()), 0) else 0
 	end
 
 	return create("Frame")({
@@ -109,24 +103,6 @@ local function TeleportHud()
 
 				create("UICorner")({}),
 			}),
-		}),
-
-		create("TextButton")({
-			Name = "ReturnHome",
-			AnchorPoint = Vector2.new(0, 1),
-			Position = UDim2.fromScale(0, 1),
-			Size = UDim2.new(1, 0, 0, 40),
-			BackgroundColor3 = Color3.fromRGB(70, 55, 120),
-			TextColor3 = TEXT_COLOR,
-			TextSize = 18,
-			Text = function()
-				local left = cooldownLeft()
-				return if left > 0 then `Return home (H) {left}s` else "Return home (H)"
-			end,
-
-			Activated = returnHome,
-
-			create("UICorner")({}),
 		}),
 	})
 end

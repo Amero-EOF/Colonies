@@ -11,7 +11,22 @@ export type Debuff = "Fight" | "Flight"
 export type Fate = "Died" | "Left"
 
 -- What the colonist does once it reaches the end of its path
-export type Action = "Idle" | "Sleep" | "Build" | "Mourn" | "Eat" | "Work" | "Attack"
+-- "Mine": riding the Mine's cart down and staying underground (MineData.GetRide, from StartTime)
+-- "Wait": standing by for materials or a task. "Carry": loading, unloading or storing.
+-- "Jump": hopping on the spot (a child playing).
+export type Action =
+	"Idle"
+	| "Sleep"
+	| "Build"
+	| "Mourn"
+	| "Eat"
+	| "Work"
+	| "Attack"
+	| "Mine"
+	| "Talk"
+	| "Wait"
+	| "Carry"
+	| "Jump"
 
 export type QuestState = "Pending" | "Accepted"
 
@@ -42,6 +57,8 @@ export type Dialogue = {
 	Quest: Quest?,
 	-- Today's conversation is still available
 	CanTalk: boolean,
+	-- ProfessionId this colonist's job teaches ("Teach me ..."); nil when none
+	Teaches: string?,
 }
 
 -- A relationship step (0 Angry -> 5 Happy)
@@ -66,6 +83,9 @@ export type Colonist = {
 	Id: number,
 	Name: string,
 	Gender: Gender,
+	-- HairData style and colour ids (changed at the Barbershop)
+	HairStyle: string,
+	HairColor: string,
 	Age: AgeGroup,
 	-- DayCycle day index it was born/arrived on
 	BornDay: number,
@@ -81,8 +101,12 @@ export type Colonist = {
 	Family: Family,
 	Debuff: Debuff?,
 	Modifiers: { Modifier },
+	-- Walk speed bonus from the last boosting food (Amount 0.02 = +2%)
+	SpeedBoost: Modifier?,
 	-- 5-slot inventory (ColonistPack)
 	Carried: InventoryTypes.Bag,
+	-- Armor slots and the job's tool (EquipmentData.TOOL_SLOT)
+	Equipment: InventoryTypes.Bag,
 	-- Day index of the night it was woken on; its food use doubles until the next night
 	WokenDay: number?,
 	-- Walking out of the colony (Flight debuff, or family of a Flight colonist)
@@ -115,6 +139,9 @@ export type Motion = {
 	Action: Action,
 	-- Where to face once arrived (optional)
 	LookAt: Vector3?,
+	-- Plot-local CFrame the action plays at once arrived, overriding the path's end and LookAt
+	-- (lying in a Bed attachment, at its height)
+	Pose: CFrame?,
 }
 
 export type Funeral = {

@@ -1,0 +1,7 @@
+newmtl copperplate
+Kd 1 1 1
+map_Kd ../Textures/copperplate.png
+
+newmtl patina
+Kd 1 1 1
+map_Kd ../Textures/patina.png

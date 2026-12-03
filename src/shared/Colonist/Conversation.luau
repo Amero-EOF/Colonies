@@ -3,7 +3,8 @@
 -- Daily conversations and colonist quests: plain data and pure functions; the server owns the state.
 -- Lines follow the style of Stronghold's Conscript quotes
 -- (@url:`https://stronghold.fandom.com/wiki/Conscript/Quotes`): short, eager, "my lord"/"sire".
--- Replies are vague remarks; how a colonist takes one depends on their traits and occupation.
+-- Replies are vague remarks; how a colonist takes one depends on their traits and occupation,
+-- and each remark has its own answers so the response fits what was said.
 
 const ColonistData = require(script.Parent.ColonistData)
 const ColonistTypes = require(script.Parent.ColonistTypes)
@@ -12,8 +13,14 @@ const JobData = require(script.Parent.JobData)
 type Colonist = ColonistTypes.Colonist
 type Quest = ColonistTypes.Quest
 
--- A player reply and how far it moves the relationship
-export type Reply = { Text: string, Delta: number }
+-- A player reply, how far it moves the relationship, and the colonist's matching answers
+export type Reply = {
+	Text: string,
+	Delta: number,
+	Good: { string },
+	Neutral: { string },
+	Bad: { string },
+}
 
 type QuestTemplate = {
 	Id: string,
@@ -58,29 +65,216 @@ const GREETINGS: { [number]: { string } } = {
 	},
 }
 
--- Vague remarks, each quietly about one trait; colonists strong in it take it well, weak ones badly
-const SKILL_REMARKS: { [string]: { string } } = {
-	Athletics = { "Fine weather for a run, eh?", "You look like you could outrun a horse." },
-	Dexterity = {
-		"Nimble fingers make light work.",
-		"Steady hands are worth their weight in gold.",
+-- Vague remarks, each quietly about one trait; colonists strong in it take it well, weak ones badly.
+-- Each remark carries its own answers so the colonist's reply fits what the player said.
+type Remark = { Text: string, Good: { string }, Neutral: { string }, Bad: { string } }
+
+const SKILL_REMARKS: { [string]: { Remark } } = {
+	Athletics = {
+		{
+			Text = "Fine weather for a run, eh?",
+			Good = {
+				"Aye! I ran the walls twice at dawn, my lord!",
+				"Perfect for it, sire! Race you?",
+			},
+			Neutral = { "I suppose it is, my lord.", "A short one, maybe." },
+			Bad = { "Run? My knees say otherwise, sire.", "I'd sooner sit, my lord." },
+		},
+		{
+			Text = "You look like you could outrun a horse.",
+			Good = {
+				"Ha! I nearly did once, my lord!",
+				"Give me a head start and I'll prove it, sire!",
+			},
+			Neutral = { "A slow horse, perhaps.", "Kind of you to say, sire." },
+			Bad = { "Is that meant to be funny, sire?", "A horse would laugh at me, my lord." },
+		},
 	},
-	Strength = { "Plenty of heavy lifting today.", "Those barrels won't carry themselves." },
-	Agility = { "Light on your feet, as ever.", "Quick as a hare, some say." },
-	Stamina = { "Long day ahead, I'd wager.", "Still going strong at sundown?" },
-	Mana = { "Strange lights in the sky last night...", "Do you ever feel the air hum?" },
-	Adaptability = { "Things change quickly around here.", "New faces, new walls, new troubles." },
-	Focus = { "Mind on your work, I see.", "Not easily distracted, are you?" },
-	Creativity = { "Seen anything beautiful lately?", "The colony could use some colour." },
-	Knowledge = { "Read any good books?", "There's always more to learn." },
-	Intelligence = { "Puzzled out anything new?", "A sharp mind is a rare thing." },
+	Dexterity = {
+		{
+			Text = "Nimble fingers make light work.",
+			Good = { "Mine never slip, my lord!", "That they do, sire! Watch this." },
+			Neutral = { "So they say, my lord.", "Mine get the job done." },
+			Bad = { "Mine are all thumbs, sire...", "I dropped three nails this morning, my lord." },
+		},
+		{
+			Text = "Steady hands are worth their weight in gold.",
+			Good = { "Then I'm a rich one, my lord!", "Steady as stone, sire!" },
+			Neutral = { "Gold would be nice, sire.", "Steady enough, I reckon." },
+			Bad = { "Then I'm a pauper, my lord.", "Mine shake like leaves, sire." },
+		},
+	},
+	Strength = {
+		{
+			Text = "Plenty of heavy lifting today.",
+			Good = { "Bring it on, my lord!", "Pile it high, sire! I'll carry the lot." },
+			Neutral = { "I'll manage my share, my lord.", "As ever, sire." },
+			Bad = { "My back aches just hearing it, sire.", "Must I, my lord?" },
+		},
+		{
+			Text = "Those barrels won't carry themselves.",
+			Good = { "Two at a time, my lord!", "Leave them to me, sire!" },
+			Neutral = { "I'll get to them, my lord.", "No, I suppose not." },
+			Bad = { "Nor will I, sire. Too heavy.", "Find someone stronger, my lord." },
+		},
+	},
+	Agility = {
+		{
+			Text = "Light on your feet, as ever.",
+			Good = { "Like a cat, my lord!", "Never miss a step, sire!" },
+			Neutral = { "I try, my lord.", "Most days, sire." },
+			Bad = {
+				"Are you mocking me, sire? I trip over my own boots.",
+				"Light? Hardly, my lord.",
+			},
+		},
+		{
+			Text = "Quick as a hare, some say.",
+			Good = { "Quicker, my lord!", "They speak true, sire!" },
+			Neutral = { "Some say a lot of things.", "Quick enough, my lord." },
+			Bad = { "More like a tortoise, sire.", "Whoever said that was lying, my lord." },
+		},
+	},
+	Stamina = {
+		{
+			Text = "Long day ahead, I'd wager.",
+			Good = { "The longer the better, my lord!", "I could work till moonrise, sire!" },
+			Neutral = { "Aren't they all, my lord?", "I'll see it through." },
+			Bad = { "I'm tired already, sire.", "Don't remind me, my lord." },
+		},
+		{
+			Text = "Still going strong at sundown?",
+			Good = { "Strong as at sunrise, my lord!", "Always, sire!" },
+			Neutral = { "Going, at least, my lord.", "Mostly, sire." },
+			Bad = { "I'm asleep by sundown, sire.", "Barely standing, my lord." },
+		},
+	},
+	Mana = {
+		{
+			Text = "Strange lights in the sky last night...",
+			Good = {
+				"You saw them too, my lord? They called to me!",
+				"I felt them in my bones, sire!",
+			},
+			Neutral = { "Can't say I noticed, my lord.", "Odd, that." },
+			Bad = {
+				"Witchery! Keep it away from me, sire.",
+				"I'd rather not think on it, my lord.",
+			},
+		},
+		{
+			Text = "Do you ever feel the air hum?",
+			Good = { "Always, my lord! Today it sings.", "Aye! Like a plucked string, sire." },
+			Neutral = { "Can't say I do, my lord.", "Only near the forge, sire." },
+			Bad = { "That's just bees, sire.", "You're scaring me, my lord." },
+		},
+	},
+	Adaptability = {
+		{
+			Text = "Things change quickly around here.",
+			Good = { "Keeps life interesting, my lord!", "I'll keep up, sire!" },
+			Neutral = { "That they do, my lord.", "I'm getting used to it." },
+			Bad = {
+				"Too quickly, sire. I liked it how it was.",
+				"Must everything change, my lord?",
+			},
+		},
+		{
+			Text = "New faces, new walls, new troubles.",
+			Good = { "And new chances, my lord!", "I'll take them all on, sire!" },
+			Neutral = { "Aye, plenty of all three.", "Such is a colony, my lord." },
+			Bad = { "Mostly troubles, sire.", "I miss the old faces, my lord." },
+		},
+	},
+	Focus = {
+		{
+			Text = "Mind on your work, I see.",
+			Good = { "Always, my lord!", "Nothing gets past me, sire!" },
+			Neutral = { "Most of the time, my lord.", "Trying to be, sire." },
+			Bad = { "Sorry, sire, what was that?", "My mind's off wandering, my lord." },
+		},
+		{
+			Text = "Not easily distracted, are you?",
+			Good = { "Not for a moment, my lord!", "Not I, sire!" },
+			Neutral = { "Depends on the day, my lord.", "Now and then, sire." },
+			Bad = { "Ooh, a butterfly... sorry, my lord?", "Very easily, sire." },
+		},
+	},
+	Creativity = {
+		{
+			Text = "Seen anything beautiful lately?",
+			Good = {
+				"The sunrise over the fields, my lord! I could paint it.",
+				"Everywhere I look, sire!",
+			},
+			Neutral = { "A nice tree, maybe.", "Not much, my lord." },
+			Bad = { "Beautiful? Mud and more mud, sire.", "I don't see the point, my lord." },
+		},
+		{
+			Text = "The colony could use some colour.",
+			Good = { "I've ideas for that, my lord!", "Banners! Flowers! Leave it to me, sire!" },
+			Neutral = { "Wouldn't hurt, my lord.", "Perhaps, sire." },
+			Bad = { "Grey suits it fine, sire.", "Colour won't fill bellies, my lord." },
+		},
+	},
+	Knowledge = {
+		{
+			Text = "Read any good books?",
+			Good = { "Three this week, my lord!", "Oh, sire, let me tell you about one!" },
+			Neutral = { "One or two, my lord.", "Not lately, sire." },
+			Bad = { "I can't read, sire.", "Books? What for, my lord?" },
+		},
+		{
+			Text = "There's always more to learn.",
+			Good = { "And I mean to learn it all, my lord!", "Wise words, sire!" },
+			Neutral = { "I suppose there is, my lord.", "In time, sire." },
+			Bad = { "I know enough, sire.", "My head's full already, my lord." },
+		},
+	},
+	Intelligence = {
+		{
+			Text = "Puzzled out anything new?",
+			Good = { "A better way to stack the logs, my lord!", "Plenty, sire! Want to hear?" },
+			Neutral = { "Nothing worth telling, my lord.", "Working on it, sire." },
+			Bad = { "Puzzles give me headaches, sire.", "Not a thing, my lord." },
+		},
+		{
+			Text = "A sharp mind is a rare thing.",
+			Good = { "Then I'm a rare one, my lord!", "Sharp as an axe, sire!" },
+			Neutral = { "So it is, my lord.", "Rare indeed, sire." },
+			Bad = { "Are you calling me dull, sire?", "Mine's more of a spoon, my lord." },
+		},
+	},
 }
 
--- How the colonist takes the reply
-const REACTIONS: { [string]: { string } } = {
-	Good = { "Thank you, my lord!", "You honour me, sire!", "Aye! That warms the heart, my lord!" },
-	Neutral = { "Aye, my lord.", "As you wish.", "If you say so, sire." },
-	Bad = { "As you say... my lord.", "Hmph.", "Is that meant to be funny, sire?" },
+-- Answers to "How's the <job> trade treating you?"
+const JOB_REACTIONS = {
+	Good = {
+		"Couldn't be better, my lord! I was born for it.",
+		"Splendidly, sire! Best work in the colony.",
+	},
+	Neutral = { "Well enough, my lord.", "It pays the bread, sire." },
+	Bad = { "Poorly, sire. I'm no good at it.", "Don't ask, my lord. Maybe another trade?" },
+}
+
+-- Answers to "Teach me <profession>", by outcome
+const TEACH_LINES: { [string]: { string } } = {
+	Learned = {
+		"Watch closely, my lord. Like so... you have it!",
+		"An honour to teach you, sire. You'll be a natural.",
+	},
+	Known = {
+		"You know it as well as I do, my lord!",
+		"There's nothing more I can teach you, sire.",
+	},
+	Full = {
+		"Your head's too full of other trades, sire. Forget one first.",
+		"Two crafts are plenty for any lord. Unlearn one, then come back.",
+	},
+	NotLearnable = {
+		"Forgive me, my lord, that art can't be taught. Not yet.",
+		"Some secrets I must keep, sire. Perhaps one day.",
+	},
 }
 
 -- Once today's conversation is used up
@@ -183,6 +377,13 @@ function Conversation.GetBusyLine(random: Random): string
 	return pick(BUSY_LINES, random)
 end
 
+function Conversation.GetTeachLine(
+	kind: "Learned" | "Known" | "Full" | "NotLearnable",
+	random: Random
+): string
+	return pick(TEACH_LINES[kind], random)
+end
+
 function Conversation.GetQuestLine(kind: "Accept" | "Decline" | "Complete", random: Random): string
 	return pick(QUEST_LINES[kind], random)
 end
@@ -207,16 +408,23 @@ function Conversation.RollReplies(colonist: Colonist, random: Random): { Reply }
 		table.insert(replies, {
 			Text = `How's the {colonist.Job:lower()} trade treating you?`,
 			Delta = toDelta(score),
+			Good = JOB_REACTIONS.Good,
+			Neutral = JOB_REACTIONS.Neutral,
+			Bad = JOB_REACTIONS.Bad,
 		})
 	end
 	while #replies < ColonistData.REPLY_COUNT and #skills > 0 do
 		local skill = table.remove(skills, random:NextInteger(1, #skills)) :: string
 		local remarks = SKILL_REMARKS[skill]
 		if remarks then
-			table.insert(
-				replies,
-				{ Text = pick(remarks, random), Delta = toDelta(getSkillScore(colonist, skill)) }
-			)
+			local remark = pick(remarks, random)
+			table.insert(replies, {
+				Text = remark.Text,
+				Delta = toDelta(getSkillScore(colonist, skill)),
+				Good = remark.Good,
+				Neutral = remark.Neutral,
+				Bad = remark.Bad,
+			})
 		end
 	end
 	for i = #replies, 2, -1 do
@@ -240,7 +448,7 @@ function Conversation.ApplyReply(
 		then "Good"
 		elseif reply.Delta < -third then "Bad"
 		else "Neutral"
-	return pick(REACTIONS[kind], random)
+	return pick(reply[kind], random)
 end
 
 -- Colonists whose quest is still awaiting the player's answer

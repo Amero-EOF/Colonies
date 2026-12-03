@@ -449,19 +449,28 @@ function Navigation.GetCentre(saved: SavedBuilding): Vector3?
 	return if placement then Vector3.new(placement.X, 0, placement.Z) else nil
 end
 
--- Plot-local position of an authored spot (BuildingSpots: "Bed", "Work", "StorageStand"...) and
--- a point to face from there, or nil when the building's model has none
+-- Plot-local CFrame of an authored spot, keeping its height and rotation (a Bed to lie in),
+-- or nil when the building's model has none
+function Navigation.GetSpotCFrame(saved: SavedBuilding, spot: string, index: number?): CFrame?
+	local placement = saved.Placement
+	local authored = BuildingSpots.GetAt(saved.Id, saved.Level, spot, index or 1)
+	if not placement or not authored then
+		return nil
+	end
+	return getBaseCFrame(placement) * authored
+end
+
+-- Plot-local ground position of an authored spot (BuildingSpots: "Bed", "Work",
+-- "StorageStand"...) and a point to face from there, or nil when the building's model has none
 function Navigation.GetSpot(
 	saved: SavedBuilding,
 	spot: string,
 	index: number?
 ): (Vector3?, Vector3?)
-	local placement = saved.Placement
-	local authored = BuildingSpots.GetAt(saved.Id, saved.Level, spot, index or 1)
-	if not placement or not authored then
+	local world = Navigation.GetSpotCFrame(saved, spot, index)
+	if not world then
 		return nil, nil
 	end
-	local world = getBaseCFrame(placement) * authored
 	local position = Vector3.new(world.X, 0, world.Z)
 	local look = Vector3.new(world.LookVector.X, 0, world.LookVector.Z)
 	local lookAt = if look.Magnitude > 0.01 then position + look.Unit * DOOR_OFFSET else nil

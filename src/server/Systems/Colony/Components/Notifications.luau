@@ -17,6 +17,7 @@ export type Kind =
 	| "ColonyEvent"
 	| "Merchant"
 	| "Mail"
+	| "Profession"
 
 const NotificationRemote = Net:RemoteEvent("Notification")
 

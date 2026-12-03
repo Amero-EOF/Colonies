@@ -15,8 +15,14 @@ const BagGrid = require(script.Parent.BagGrid)
 const create = vide.create
 const source = vide.source
 const show = vide.show
+const switch = vide.switch
+const derive = vide.derive
 
 const TEXT_COLOR = Color3.new(1, 1, 1)
+const COLUMNS = 6
+-- Colony storage grown by a Warehouse (LogisticsData) is shown wider instead of taller
+const WIDE_COLUMNS = 12
+const WIDE_FROM_SLOTS = 49
 -- Gap between this panel and the backpack opened beside it
 const SIDE_GAP = 8
 
@@ -28,10 +34,31 @@ local function button(props: { [any]: any })
 	return create("TextButton")(props)
 end
 
--- Colony storage (Town Hall, Warehouse) or a worker building's own storage (Builder's Hut)
+-- Is `target` a PrivateStorage building (Royal Vault) rather than a worker building?
+local function isPrivate(target: string): boolean
+	local info = (BuildingData :: any)[target]
+	return info ~= nil and info.Components.PrivateStorage ~= nil
+end
+
+-- Colony storage (Town Hall, Warehouse), a worker building's own storage (Builder's Hut) or the
+-- player's Royal Vault
 local function StoragePanel()
 	local open = ColonyStore.StorageOpen
 	local status = source("")
+
+	local function getBag()
+		local target = ColonyStore.StorageTarget()
+		if not target then
+			return ColonyStore.Storage()
+		end
+		return if isPrivate(target)
+			then ColonyStore.PrivateStorage()[target]
+			else ColonyStore.HutStorage()[target]
+	end
+	-- The grid's width is fixed when it's built, so it is rebuilt when the column count changes
+	local columns = derive(function()
+		return if BagGrid.GetSlotCount(getBag()) >= WIDE_FROM_SLOTS then WIDE_COLUMNS else COLUMNS
+	end)
 
 	local function deposit()
 		status("...")
@@ -39,6 +66,24 @@ local function StoragePanel()
 			local _, message = Net:Invoke("Deposit", ColonyStore.StorageTarget())
 			status(tostring(message))
 		end)
+	end
+
+	local function grid(count: number)
+		return BagGrid.BagGrid({
+			Name = "Storage",
+			LayoutOrder = 2,
+			Columns = count,
+			Bag = getBag,
+			Ref = function(): string?
+				local target = ColonyStore.StorageTarget()
+				if not target then
+					return BagMoves.STORAGE
+				end
+				return if isPrivate(target)
+					then BagMoves.VaultRef(target)
+					else BagMoves.HutRef(target)
+			end,
+		})
 	end
 
 	return show(open, function()
@@ -49,7 +94,9 @@ local function StoragePanel()
 			-- Left of centre; the backpack opens on the right so items can be moved across
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(0.5, -SIDE_GAP / 2, 0.5, 0),
-			Size = UDim2.fromOffset(BagGrid.GetPanelWidth(6), 0),
+			Size = function()
+				return UDim2.fromOffset(BagGrid.GetPanelWidth(columns()), 0)
+			end,
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundColor3 = Color3.fromRGB(30, 30, 30),
 			BackgroundTransparency = 0.1,
@@ -75,25 +122,21 @@ local function StoragePanel()
 				TextSize = 18,
 				Text = function()
 					local target = ColonyStore.StorageTarget()
+					if target and isPrivate(target) then
+						return (BuildingData :: any)[target].Name
+					end
 					return if target
 						then `{(BuildingData :: any)[target].Name} storage`
 						else "Colony storage"
 				end,
 			}),
 
-			BagGrid.BagGrid({
-				Name = "Storage",
-				LayoutOrder = 2,
-				Columns = 6,
-				Bag = function()
-					local target = ColonyStore.StorageTarget()
-					return if target
-						then ColonyStore.HutStorage()[target]
-						else ColonyStore.Storage()
+			switch(columns)({
+				[COLUMNS] = function()
+					return grid(COLUMNS)
 				end,
-				Ref = function(): string?
-					local target = ColonyStore.StorageTarget()
-					return if target then BagMoves.HutRef(target) else BagMoves.STORAGE
+				[WIDE_COLUMNS] = function()
+					return grid(WIDE_COLUMNS)
 				end,
 			}),
 

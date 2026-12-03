@@ -65,6 +65,8 @@ RaidData.REPATH_INTERVAL = 0.4
 RaidData.STEAL_TIME = 3
 -- Stacks one raider carries off
 RaidData.STACKS_PER_RAIDER = 2
+-- Share of the storage's items (by quantity, bags excluded) one raid can carry off in total
+RaidData.STEAL_SHARE = 0.2
 -- A raider that finds the storage empty goes after colonists instead, for this long (it lets
 -- go of whoever it is chasing when the time is up)
 RaidData.HUNT_TIME = DayCycle.NightHours(2)
@@ -101,6 +103,8 @@ RaidData.PLAYER_REACH = 10
 RaidData.REACH_TOLERANCE = 6
 -- Seconds between the player's swings
 RaidData.PLAYER_ATTACK_COOLDOWN = 0.5
+-- Seconds of latency forgiven on the attack cooldown (the client times swings itself)
+RaidData.ATTACK_COOLDOWN_TOLERANCE = 0.1
 RaidData.BARE_HANDS_DAMAGE = 2
 -- Damage of the gathering tools when held, by ResourceData tool type; held items use their
 -- ItemsList Metadata.Damage instead

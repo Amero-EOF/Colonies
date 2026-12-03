@@ -8,7 +8,9 @@ const Packages = ReplicatedStorage.Packages
 const Systems = script.Parent.Parent
 
 const Net = require(Packages.Net)
+const BuildingUnlocks = require(Shared.Buildings.BuildingUnlocks)
 const ColonyTypes = require(Shared.Colony.ColonyTypes)
+const EquipmentData = require(Shared.Equipment.EquipmentData)
 const MailboxData = require(Shared.Colony.MailboxData)
 const ItemsList = require(Shared.Inventory.ItemsList)
 const PlotData = require(Shared.Plot.PlotData)
@@ -19,9 +21,11 @@ const Agent = require(Systems.Colonist.AI.Agent)
 const ColonistController = require(Systems.Colonist.ColonistController)
 const Navigation = require(Systems.Colonist.Components.Navigation)
 const ColonyController = require(Systems.Colony.ColonyController)
+const InventoryController = require(Systems.Inventory.InventoryController)
 const Mailbox = require(Systems.Colony.Components.Mailbox)
 const Notifications = require(Systems.Colony.Components.Notifications)
 const Bag = require(Systems.Inventory.Components.Bag)
+const Equipment = require(Systems.Equipment.Components.Equipment)
 const Raiders = require(script.Parent.Components.Raiders)
 
 type Agent = Agent.Agent
@@ -279,22 +283,39 @@ end
 -- Takes stacks out of the Town Hall storage; false when there was nothing to take
 local function steal(context: Context, raid: Raid, raider: Raider): boolean
 	local storage = context.Data.Storage
-	for _ = 1, RaidData.STACKS_PER_RAIDER do
-		-- Bags kept in the storage aren't worth carrying
-		local candidates: { number } = {}
+	-- Bags kept in the storage aren't worth carrying
+	local function candidates(): { number }
+		local list: { number } = {}
 		for index, stack in storage.Items do
 			if not ItemsList.GetMetadata(stack.UniqueID).isBag then
-				table.insert(candidates, index)
+				table.insert(list, index)
 			end
 		end
-		if #candidates == 0 then
+		return list
+	end
+	if raid.StealBudget == nil then
+		local total = 0
+		for _, index in candidates() do
+			total += storage.Items[index].Quantity
+		end
+		raid.StealBudget = math.ceil(total * RaidData.STEAL_SHARE)
+	end
+	for _ = 1, RaidData.STACKS_PER_RAIDER do
+		local budget = raid.StealBudget :: number
+		local list = candidates()
+		if budget <= 0 or #list == 0 then
 			break
 		end
-		local index = candidates[context.Random:NextInteger(1, #candidates)]
-		local stack = table.remove(storage.Items, index)
-		if stack then
-			table.insert(raider.Loot, { UniqueID = stack.UniqueID, Quantity = stack.Quantity })
+		local index = list[context.Random:NextInteger(1, #list)]
+		local stack = storage.Items[index]
+		local taken = math.min(stack.Quantity, budget)
+		if taken >= stack.Quantity then
+			table.remove(storage.Items, index)
+		else
+			stack.Quantity -= taken
 		end
+		raid.StealBudget = budget - taken
+		table.insert(raider.Loot, { UniqueID = stack.UniqueID, Quantity = taken })
 	end
 	if #raider.Loot == 0 then
 		return false
@@ -312,7 +333,13 @@ local function hit(player: Player, context: Context, raid: Raid, agent: Agent): 
 	if colonist.Job == RaidData.GUARD_JOB then
 		damage *= 1 - RaidData.GetGuardBlock(colonist.Skills)
 	end
-	colonist.Health -= damage
+	-- Armor blocks part of it and wears down
+	local left, broken = Equipment.AbsorbHit(colonist.Equipment, damage)
+	for _, itemType in broken do
+		local armor = EquipmentData.GetArmor(itemType)
+		context.Log(`{colonist.Name}'s {if armor then armor.DisplayName else itemType} broke`)
+	end
+	colonist.Health -= left
 	if colonist.Health > 0 then
 		return false
 	end
@@ -654,6 +681,11 @@ local function step(
 		return
 	end
 
+	-- No raids until the Guard Tower unlocks; the schedule starts over then (no backlog)
+	if not BuildingUnlocks.AreRaidsUnlocked(data.Buildings) then
+		schedule.NextDay = 0
+		return
+	end
 	-- Raids only come to a colony worth raiding
 	if not getTownHall(data) or #data.Colonists < RaidData.MIN_COLONISTS then
 		return
@@ -707,6 +739,14 @@ local function getPlayerDamage(player: Player): number
 	return (info and RaidData.TOOL_DAMAGE[info.Type]) or RaidData.BARE_HANDS_DAMAGE
 end
 
+-- The tool (EquipmentData) the player holds, if any
+local function getHeldTool(player: Player): EquipmentData.ToolInfo?
+	local character = player.Character
+	local tool = character and character:FindFirstChildOfClass("Tool")
+	local itemType = tool and tool:GetAttribute("ItemType")
+	return if typeof(itemType) == "string" then EquipmentData.GetTool(itemType) else nil
+end
+
 -- "AttackRaider": the player swings at a raider next to their character
 local function onAttack(player: Player, raiderId: unknown): (boolean, string)
 	if typeof(raiderId) ~= "number" or raiderId ~= raiderId then
@@ -721,7 +761,11 @@ local function onAttack(player: Player, raiderId: unknown): (boolean, string)
 
 	local now = workspace:GetServerTimeNow()
 	local last = lastAttack[player]
-	if last and now - last < RaidData.PLAYER_ATTACK_COOLDOWN then
+	local held = getHeldTool(player)
+	-- A sword swings faster
+	local cooldown = RaidData.PLAYER_ATTACK_COOLDOWN
+		/ (if held and held.Kind == "Sword" then held.Speed else 1)
+	if last and now - last < cooldown - RaidData.ATTACK_COOLDOWN_TOLERANCE then
 		return false, "Not ready yet"
 	end
 
@@ -739,12 +783,22 @@ local function onAttack(player: Player, raiderId: unknown): (boolean, string)
 
 	lastAttack[player] = now
 	Raiders.Damage(raid, raider, getPlayerDamage(player))
+	-- Every swing wears the held tool down; a broken one leaves the hotbar
+	local data = if held then ColonyController.GetData(player) else nil
+	if
+		held
+		and data
+		and Equipment.WearHeld(InventoryController.GetBackpack(data), held.ItemType)
+	then
+		ColonyController.Sync(player)
+	end
 	return true, ""
 end
 
 -------- Testing --------
 
--- Testing: raiders attack now, whatever the time of day. Needs a placed Town Hall.
+-- Testing: raiders attack now, whatever the time of day. Needs a placed Town Hall (not an
+-- unlocked Guard Tower).
 function RaidController.ForceRaid(player: Player): (boolean, string)
 	local session = sessions[player]
 	if not session then
@@ -790,7 +844,8 @@ function RaidController.ScheduleTonight(player: Player): (boolean, string)
 	end
 	local now = workspace:GetServerTimeNow()
 	getSchedule(data).NextDay = DayCycle.GetDay(now)
-	return true, "Raiders will come tonight (with a Town Hall and enough colonists)"
+	return true,
+		"Raiders will come tonight (with a Town Hall, an unlocked Guard Tower and enough colonists)"
 end
 
 -- Where the player's raid schedule stands, for the testing command
@@ -806,6 +861,9 @@ function RaidController.Describe(player: Player): string
 	end
 	local schedule = getSchedule(data)
 	local today = DayCycle.GetDay(workspace:GetServerTimeNow())
+	if not BuildingUnlocks.AreRaidsUnlocked(data.Buildings) then
+		return "No raids until the Guard Tower is unlocked"
+	end
 	if schedule.NextDay <= 0 then
 		return "No raid scheduled yet"
 	end

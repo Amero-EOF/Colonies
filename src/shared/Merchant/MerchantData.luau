@@ -29,8 +29,8 @@ const STAY_DAYS = 1
 
 -- Studs between the Town Hall's side and the merchant
 const SPOT_GAP = 10
--- Ground the merchant and his cart take up (X/Z around where he stands), kept off buildings
-const SPOT_SIZE = Vector2.new(10, 16)
+-- Ground the merchant and his tent take up (X/Z around where he stands), kept off buildings
+const SPOT_SIZE = Vector2.new(12, 24)
 
 const OFFERS: { Offer } = {
 	{
@@ -43,6 +43,12 @@ const OFFERS: { Offer } = {
 		Id = "WorkScroll",
 		ItemType = "WorkScroll",
 		Description = "Hold it to see what your Builder's work order still needs and what you carry.",
+		Price = {},
+	},
+	{
+		Id = "ItemCompass",
+		ItemType = "ItemCompass",
+		Description = "Hold it and pick an item to see which of your storages have it.",
 		Price = {},
 	},
 	{
@@ -72,6 +78,12 @@ const OFFERS: { Offer } = {
 		Description = "Give them to your Farmer to plant Potatoes. Once planted they regrow forever.",
 		Price = {},
 	},
+	{
+		Id = "UnlearnScroll",
+		ItemType = "UnlearnScroll",
+		Description = "Forget one profession, along with all its experience and research.",
+		Price = { Ore = 150, Food = 200 },
+	},
 }
 
 const MerchantData = {}
@@ -87,6 +99,11 @@ MerchantData.TRADE_REACH = 12
 -- Player attribute holding the server time the current visit ends (nil while away)
 MerchantData.ATTRIBUTE = "MerchantUntil"
 MerchantData.NAME = "Travelling Merchant"
+-- Blockbench tent template in ReplicatedStorage: pivot at its ground centre, opening facing -Z
+MerchantData.TENT_MODEL_NAME = "MerchantTent"
+-- Tent footprint (X/Z studs) and where its centre sits behind the merchant (merchant space)
+MerchantData.TENT_SIZE = Vector2.new(10, 10)
+MerchantData.TENT_OFFSET = CFrame.new(0, 0, 6.5)
 
 function MerchantData.GetOffer(id: string): Offer?
 	for _, offer in OFFERS do
@@ -140,8 +157,9 @@ function MerchantData.GetSpot(buildings: { SavedBuilding }): CFrame?
 	local footprint = BuildingModels.GetFootprint(townHall.Id, townHall.Level)
 	local side = footprint.X / 2 + SPOT_GAP
 	local front = footprint.Y / 2 + SPOT_GAP
-	-- Right side, left side, front corners, back; he faces the Town Hall's front (+Z)
-	local facing = CFrame.Angles(0, math.pi, 0)
+	-- Right side, left side, back corners, front. He faces the same way as the Town Hall's
+	-- front (its LookVector, -Z) with his tent behind him.
+	local facing = CFrame.new()
 	local candidates = {
 		CFrame.new(side, 0, footprint.Y / 4),
 		CFrame.new(-side, 0, footprint.Y / 4),

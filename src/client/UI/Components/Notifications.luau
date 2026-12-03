@@ -23,6 +23,7 @@ export type Kind =
 	| "ColonyEvent"
 	| "Merchant"
 	| "Mail"
+	| "Profession"
 
 type Toast = {
 	Id: number,
@@ -55,6 +56,7 @@ const STYLES: { [string]: Style } = {
 	ColonyEvent = { Icon = "⚠", Title = "Colony event", Color = Color3.fromRGB(240, 210, 60) },
 	Merchant = { Icon = "💰", Title = "Merchant", Color = Color3.fromRGB(80, 160, 230) },
 	Mail = { Icon = "✉", Title = "Mail", Color = Color3.fromRGB(200, 120, 60) },
+	Profession = { Icon = "📜", Title = "Profession", Color = Color3.fromRGB(170, 120, 230) },
 }
 const DEFAULT_STYLE: Style =
 	{ Icon = "•", Title = "Notice", Color = Color3.fromRGB(200, 200, 200) }

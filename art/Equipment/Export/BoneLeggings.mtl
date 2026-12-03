@@ -1,0 +1,7 @@
+newmtl bone
+Kd 1 1 1
+map_Kd ../Textures/bone.png
+
+newmtl boneplate
+Kd 1 1 1
+map_Kd ../Textures/boneplate.png

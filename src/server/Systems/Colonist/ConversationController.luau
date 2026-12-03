@@ -14,12 +14,14 @@ const ColonyTypes = require(Shared.Colony.ColonyTypes)
 const Conversation = require(Shared.Colonist.Conversation)
 const DayCycle = require(Shared.Time.DayCycle)
 const ItemsList = require(Shared.Inventory.ItemsList)
+const ProfessionData = require(Shared.Profession.ProfessionData)
 const ColonyController = require(Systems.Colony.ColonyController)
 const ColonyLog = require(Systems.Colony.Components.ColonyLog)
 const Mailbox = require(Systems.Colony.Components.Mailbox)
 const Notifications = require(Systems.Colony.Components.Notifications)
 const Bag = require(Systems.Inventory.Components.Bag)
 const InventoryController = require(Systems.Inventory.InventoryController)
+const ProfessionController = require(Systems.Profession.ProfessionController)
 const ColonistController = require(script.Parent.ColonistController)
 const Population = require(script.Parent.Components.Population)
 
@@ -49,6 +51,12 @@ local function getDay(): number
 	return DayCycle.GetDay(workspace:GetServerTimeNow())
 end
 
+-- The profession this colonist's job teaches
+local function getTeaches(colonist: Colonist): string?
+	local profession = if colonist.Job then ProfessionData.GetByTeacherJob(colonist.Job) else nil
+	return if profession then profession.Id else nil
+end
+
 local function questDialogue(colonist: Colonist, canTalk: boolean): Dialogue
 	local quest = colonist.Quest :: ColonistTypes.Quest
 	return {
@@ -57,6 +65,7 @@ local function questDialogue(colonist: Colonist, canTalk: boolean): Dialogue
 		Replies = {},
 		Quest = quest,
 		CanTalk = canTalk,
+		Teaches = getTeaches(colonist),
 	}
 end
 
@@ -95,6 +104,7 @@ local function onTalk(player: Player, id: unknown, chat: unknown): (Dialogue?, s
 			Line = Conversation.GetBusyLine(random),
 			Replies = {},
 			CanTalk = false,
+			Teaches = getTeaches(colonist),
 		},
 			""
 	end
@@ -110,6 +120,7 @@ local function onTalk(player: Player, id: unknown, chat: unknown): (Dialogue?, s
 		Line = Conversation.GetGreeting(colonist, random),
 		Replies = texts,
 		CanTalk = true,
+		Teaches = getTeaches(colonist),
 	},
 		""
 end
@@ -136,6 +147,33 @@ local function onReply(player: Player, id: unknown, index: unknown): (string?, s
 	local reaction = Conversation.ApplyReply(colonist, reply, day, random)
 	ColonistController.SyncColonists(player)
 	return reaction, ""
+end
+
+-- "Teach me <profession>": the colonist teaches the profession their job knows. Doesn't use up
+-- today's conversation. Returns the colonist's answer.
+local function onLearn(player: Player, id: unknown): (string?, string)
+	local data, colonist = getColonist(player, id)
+	if not data or not colonist then
+		return nil, "Colonist not found"
+	end
+	if not ColonistController.IsTalking(player, colonist.Id) then
+		return nil, `{colonist.Name} isn't talking with you`
+	end
+	local teaches = getTeaches(colonist)
+	if not teaches then
+		return nil, `{colonist.Name} has nothing to teach`
+	end
+
+	local reason = ProfessionData.LearnError(data.Professions, teaches)
+	if reason == "Known" or reason == "Full" or reason == "NotLearnable" then
+		return Conversation.GetTeachLine(reason, random), ""
+	end
+	local ok, message = ProfessionController.Learn(player, teaches)
+	if not ok then
+		return nil, message
+	end
+	Notifications.Send(player, "Profession", message)
+	return Conversation.GetTeachLine("Learned", random), ""
 end
 
 -- Gives an item to the player's backpack; whatever doesn't fit is mailed
@@ -238,6 +276,7 @@ function ConversationController.Start()
 	Net:Handle("TalkColonist", onTalk)
 	Net:Handle("ReplyColonist", onReply)
 	Net:Handle("ColonistQuest", onQuest)
+	Net:Handle("LearnProfession", onLearn)
 	Net:Handle("MoveColonistHome", onMoveHome)
 	Net:Connect("EndTalkColonist", function(player: Player, id: unknown)
 		ColonistController.EndTalk(player, id)

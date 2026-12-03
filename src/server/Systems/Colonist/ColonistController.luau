@@ -9,10 +9,13 @@ const Systems = script.Parent.Parent
 
 const Net = require(Packages.Net)
 const BuildingUnlocks = require(Shared.Buildings.BuildingUnlocks)
+const CarriageData = require(Shared.Colonist.CarriageData)
 const ColonistData = require(Shared.Colonist.ColonistData)
 const ColonistTypes = require(Shared.Colonist.ColonistTypes)
 const ColonyTypes = require(Shared.Colony.ColonyTypes)
+const EquipmentData = require(Shared.Equipment.EquipmentData)
 const DayCycle = require(Shared.Time.DayCycle)
+const HairData = require(Shared.Colonist.HairData)
 const InventoryTypes = require(Shared.Inventory.InventoryTypes)
 const PlotData = require(Shared.Plot.PlotData)
 const ColonyController = require(Systems.Colony.ColonyController)
@@ -20,6 +23,7 @@ const ColonyLog = require(Systems.Colony.Components.ColonyLog)
 const Mailbox = require(Systems.Colony.Components.Mailbox)
 const Notifications = require(Systems.Colony.Components.Notifications)
 const Bag = require(Systems.Inventory.Components.Bag)
+const Equipment = require(Systems.Equipment.Components.Equipment)
 const InventoryController = require(Systems.Inventory.InventoryController)
 const ItemsList = require(Shared.Inventory.ItemsList)
 const Builder = require(script.Parent.AI.Jobs.Builder)
@@ -35,6 +39,23 @@ type Colonist = ColonistTypes.Colonist
 type ColonyData = ColonyTypes.ColonyData
 type Context = Agent.Context
 
+-- A carriage bringing new colonists (runtime only: colonists still on board when the server
+-- or session ends simply appear at the hub next time, like any colonist without an agent)
+type Trip = {
+	Info: CarriageData.Trip,
+	ArrivesAt: number,
+	EndsAt: number,
+	Arrived: boolean,
+	-- Log line and toast, once it reaches the hub
+	OnArrive: () -> (),
+}
+
+-- A colonist on board a carriage and the plot-local spot it steps out at
+type Hold = {
+	Trip: Trip,
+	Spot: Vector3,
+}
+
 -- Runtime for one loaded colony
 type Colony = {
 	Context: Context,
@@ -42,6 +63,10 @@ type Colony = {
 	NextArrival: number,
 	NextAssign: number,
 	NextState: number,
+	Trips: { [number]: Trip },
+	-- Colonist id -> its carriage, while it's still on the way (no agent yet)
+	Held: { [number]: Hold },
+	NextTripId: number,
 }
 
 const TICK = 0.2
@@ -50,6 +75,7 @@ const STATE_INTERVAL = 1
 -- Studs from a colonist the player must be to wake it
 const INTERACT_REACH = 20
 const MOURNING_ID = "Mourning"
+const CARRIAGE_STATUS = "Arriving by carriage"
 
 const ColonistController = {}
 
@@ -91,7 +117,12 @@ local function getSpawn(context: Context, colonist: Colonist): Vector3
 	end
 	local spire = getSaved(data, "Spire")
 	local spot = spire
-		and Navigation.GetRingSpot(context.Grid, spire, colonist.Id, Population.STARTING_COLONISTS)
+		and Navigation.GetRingSpot(
+			context.Grid,
+			spire,
+			colonist.Id,
+			Population.STARTING_COLONISTS + Population.TOWN_HALL_COLONISTS
+		)
 	return spot or Vector3.zero
 end
 
@@ -145,6 +176,9 @@ local function createColony(player: Player, data: ColonyData): Colony
 		NextArrival = workspace:GetServerTimeNow() + ColonistData.ARRIVAL_INTERVAL,
 		NextAssign = 0,
 		NextState = 0,
+		Trips = {},
+		Held = {},
+		NextTripId = 1,
 	}
 end
 
@@ -153,6 +187,9 @@ local function getState(colony: Colony): ColonistTypes.ColonistsState
 	local status = {}
 	for id, agent in colony.Agents do
 		status[tostring(id)] = agent.Status
+	end
+	for id in colony.Held do
+		status[tostring(id)] = CARRIAGE_STATUS
 	end
 	return {
 		Colonists = context.Data.Colonists,
@@ -171,14 +208,21 @@ local function getMotions(colony: Colony): { ColonistTypes.Motion }
 	return motions
 end
 
--- Adds agents for new colonists and drops ones that died or left
+-- Adds agents for new colonists and drops ones that died or left. Colonists still on board a
+-- carriage get theirs when it reaches the hub, at their spot beside it.
 local function syncAgents(colony: Colony, now: number)
 	local context = colony.Context
 	local alive: { [number]: boolean } = {}
 	for _, colonist in context.Data.Colonists do
 		alive[colonist.Id] = true
 		if not colony.Agents[colonist.Id] then
-			local agent = Agent.new(colonist, context, getSpawn(context, colonist), now)
+			local hold = colony.Held[colonist.Id]
+			if hold and now < hold.Trip.ArrivesAt then
+				continue
+			end
+			colony.Held[colonist.Id] = nil
+			local spawn = if hold then hold.Spot else getSpawn(context, colonist)
+			local agent = Agent.new(colonist, context, spawn, now)
 			colony.Agents[colonist.Id] = agent
 			context.ChangedMotions[colonist.Id] = agent.Motion
 		end
@@ -187,6 +231,11 @@ local function syncAgents(colony: Colony, now: number)
 		if not alive[id] then
 			Brain.Forget(agent)
 			colony.Agents[id] = nil
+		end
+	end
+	for id in colony.Held do
+		if not alive[id] then
+			colony.Held[id] = nil
 		end
 	end
 end
@@ -295,6 +344,114 @@ local function runDay(colony: Colony, day: number)
 	end
 end
 
+-- Sends a carriage with `colonists` from the plot's front edge to the hub's door. They get
+-- their agents (and `onArrive` runs) once it gets there; without a placed hub, at once.
+local function sendCarriage(
+	colony: Colony,
+	colonists: { Colonist },
+	now: number,
+	onArrive: () -> ()
+)
+	local context = colony.Context
+	local data = context.Data
+	local grid = context.Grid
+	local hubId = BuildingUnlocks.GetHubId(data.Buildings)
+	local hub = getSaved(data, hubId)
+	local door = hub and Navigation.GetDoor(hub)
+	if not door or #colonists == 0 then
+		onArrive()
+		return
+	end
+
+	local start, edge = CarriageData.GetEntry(grid.Half * 2)
+	local path = Navigation.FindPath(grid, edge, door)
+	table.insert(path, 1, start)
+	path = CarriageData.TrimEnd(path, CarriageData.HUB_GAP)
+	local route = CarriageData.NewRoute(path)
+
+	local ids = {}
+	for _, colonist in colonists do
+		table.insert(ids, colonist.Id)
+	end
+	local info: CarriageData.Trip = {
+		Id = colony.NextTripId,
+		Start = now,
+		Path = path,
+		Colonists = ids,
+		Hub = hubId,
+	}
+	colony.NextTripId += 1
+	local trip: Trip = {
+		Info = info,
+		ArrivesAt = now + route.Times.Arrive,
+		EndsAt = now + route.Times.Finish,
+		Arrived = false,
+		OnArrive = onArrive,
+	}
+	colony.Trips[info.Id] = trip
+	for i, spot in CarriageData.GetDropOffSpots(route, #colonists) do
+		colony.Held[colonists[i].Id] = { Trip = trip, Spot = Navigation.Snap(grid, spot) }
+	end
+	Net:RemoteEvent("ColonistCarriage"):FireClient(context.Player, info)
+end
+
+-- Announces carriages reaching the hub and forgets ones that have driven off
+local function updateTrips(colony: Colony, now: number)
+	for id, trip in colony.Trips do
+		if not trip.Arrived and now >= trip.ArrivesAt then
+			trip.Arrived = true
+			trip.OnArrive()
+		end
+		if now >= trip.EndsAt then
+			colony.Trips[id] = nil
+		end
+	end
+end
+
+-- Carriages still on the plot, for a client that (re)started mid-trip
+local function getCarriages(colony: Colony, now: number): { CarriageData.Trip }
+	local trips = {}
+	for _, trip in colony.Trips do
+		if now < trip.EndsAt then
+			table.insert(trips, trip.Info)
+		end
+	end
+	return trips
+end
+
+-- Colonists arriving together in one carriage. A group arriving at `place` is announced as
+-- such; otherwise each is welcomed by name. The log and toast fire when the carriage arrives.
+local function arriveGroup(colony: Colony, day: number, count: number, place: string?, now: number)
+	local context = colony.Context
+	local data = context.Data
+	local colonists = {}
+	for _ = 1, count do
+		table.insert(colonists, Population.Create(data, day, context.Random))
+	end
+	sendCarriage(colony, colonists, now, function()
+		if place then
+			local text = if count == 1 then "A colonist has" else `{count} colonists have`
+			context.Log(`{text} arrived at {place}`)
+			Notifications.Send(
+				context.Player,
+				"Join",
+				`{if count == 1 then "A colonist" else `{count} colonists`} joined {getColonyName(
+					data
+				)}`
+			)
+			return
+		end
+		for _, colonist in colonists do
+			context.Log(`{colonist.Name} has joined the colony`)
+			Notifications.Send(
+				context.Player,
+				"Join",
+				`{colonist.Name} joined {getColonyName(data)}`
+			)
+		end
+	end)
+end
+
 local function updateColony(colony: Colony, deltaTime: number, now: number)
 	local context = colony.Context
 	local data = context.Data
@@ -309,29 +466,24 @@ local function updateColony(colony: Colony, deltaTime: number, now: number)
 		data.LastDay = day
 	end
 
-	-- A new colony's first colonists appear at once, standing around the Spire (saves that
-	-- already have colonists have moved NextColonistId past 1, so none are added twice). More
-	-- come while there's room: up to STARTING_COLONISTS without beds, then one per free bed.
+	-- A new colony's first colonist arrives at once at the Spire; building the Town Hall brings
+	-- TOWN_HALL_COLONISTS more (NextColonistId counts every colonist ever created, so neither
+	-- group is added twice). More come while there's room, one per free bed. Every group comes
+	-- in one carriage (sendCarriage) and only appears once it reaches the hub.
 	if data.NextColonistId == 1 then
-		for _ = 1, Population.STARTING_COLONISTS do
-			Population.Create(data, day, context.Random)
-		end
-		context.Log(`{Population.STARTING_COLONISTS} colonists have arrived at the Spire`)
-		Notifications.Send(
-			context.Player,
-			"Join",
-			`{Population.STARTING_COLONISTS} colonists joined {getColonyName(data)}`
-		)
+		arriveGroup(colony, day, Population.STARTING_COLONISTS, "the Spire", now)
+	elseif
+		data.NextColonistId == Population.STARTING_COLONISTS + 1
+		and BuildingUnlocks.IsTownHallBuilt(data.Buildings)
+	then
+		arriveGroup(colony, day, Population.TOWN_HALL_COLONISTS, "the Town Hall", now)
+	elseif #data.Colonists >= Population.GetBasePopulation(data) then
+		-- The day before a top-up arrival counts from when the colony dropped below its base
+		colony.NextArrival = now + ColonistData.ARRIVAL_INTERVAL
 	elseif now >= colony.NextArrival then
 		colony.NextArrival = now + ColonistData.ARRIVAL_INTERVAL
-		if #data.Colonists < Population.GetCapacity(data) then
-			local colonist = Population.Create(data, day, context.Random)
-			context.Log(`{colonist.Name} has joined the colony`)
-			Notifications.Send(
-				context.Player,
-				"Join",
-				`{colonist.Name} joined {getColonyName(data)}`
-			)
+		if #data.Colonists < Population.GetBasePopulation(data) then
+			arriveGroup(colony, day, 1, nil, now)
 		end
 	end
 
@@ -349,6 +501,7 @@ local function updateColony(colony: Colony, deltaTime: number, now: number)
 		context.Funeral = nil
 	end
 
+	updateTrips(colony, now)
 	syncAgents(colony, now)
 
 	for id, agent in colony.Agents do
@@ -504,6 +657,19 @@ local function onGive(player: Player, id: unknown): (boolean, string)
 	end
 
 	local given = {}
+	-- Tools and armor are put on: the job's tool when its slot is empty, armor in empty slots
+	local equipped = Equipment.TakeArmor(colonist.Equipment, backpack)
+	local toolKind = EquipmentData.GetJobTool(colonist.Job)
+	local tool = toolKind
+		and Equipment.TakeTool(colonist.Equipment, backpack, toolKind :: EquipmentData.ToolKind)
+	if tool then
+		table.insert(equipped, tool)
+	end
+	for _, itemType in equipped do
+		local item = ItemsList.GetItemByItemType(itemType)
+		table.insert(given, (item and ItemsList.GetDisplayName(item.UniqueID)) or itemType)
+	end
+
 	for itemType, amount in getWanted(agent) do
 		local item = ItemsList.GetItemByItemType(itemType)
 		if not item then
@@ -550,10 +716,56 @@ local function onGive(player: Player, id: unknown): (boolean, string)
 	return true, text
 end
 
+-- Barbershop: restyles and dyes a colonist's hair (style must suit their gender). Needs it built.
+local function onSetHair(
+	player: Player,
+	id: unknown,
+	style: unknown,
+	color: unknown
+): (boolean, string)
+	local colony = colonies[player]
+	if
+		not colony
+		or typeof(id) ~= "number"
+		or typeof(style) ~= "string"
+		or typeof(color) ~= "string"
+	then
+		return false, "Invalid request"
+	end
+	local data = colony.Context.Data
+	if not getBuilt(data, "Barbershop") then
+		return false, "Build the Barbershop first"
+	end
+	local colonist = Population.Get(data, id)
+	if not colonist then
+		return false, "Colonist not found"
+	end
+	if not HairData.IsStyleFor(style, colonist.Gender) or not HairData.GetColor(color) then
+		return false, "Invalid haircut"
+	end
+	if colonist.HairStyle == style and colonist.HairColor == color then
+		return false, "That's their current look"
+	end
+	colonist.HairStyle = style
+	colonist.HairColor = color
+	local styleInfo = HairData.GetStyle(style) :: HairData.HairStyle
+	local colorInfo = HairData.GetColor(color) :: HairData.HairColor
+	local text = `{colonist.Name} got a {colorInfo.Name:lower()} {styleInfo.Name:lower()}`
+	colony.Context.Log(text)
+	Net:RemoteEvent("ColonistsState"):FireClient(player, getState(colony))
+	return true, text
+end
+
 -- A colonist's pack for MoveItems, only while the player stands next to them
 local function resolveCarried(player: Player, id: string?): (InventoryTypes.Bag?, string)
 	local _, agent, err = getNearAgent(player, if id then tonumber(id) else nil)
 	return if agent then agent.Colonist.Carried else nil, err
+end
+
+-- A colonist's armor and tool slots for MoveItems, only while the player stands next to them
+local function resolveGear(player: Player, id: string?): (InventoryTypes.Bag?, string)
+	local _, agent, err = getNearAgent(player, if id then tonumber(id) else nil)
+	return if agent then agent.Colonist.Equipment else nil, err
 end
 
 -- Sends the colonists right away instead of waiting for the next state tick
@@ -629,6 +841,22 @@ function ColonistController.EndTalk(player: Player, id: unknown)
 	end
 end
 
+-- Testing hook: sends one carriage with `count` (default 1) new colonists right away, ignoring
+-- the base population and ARRIVAL_INTERVAL. From a server Script / the command bar:
+-- require(game.ServerScriptService.Server.Systems.Colonist.ColonistController).ForceArrival(player)
+function ColonistController.ForceArrival(player: Player, count: number?): boolean
+	local colony = colonies[player]
+	if not colony then
+		warn(`[Colonists] ForceArrival: {player.Name} has no loaded colony`)
+		return false
+	end
+	local now = workspace:GetServerTimeNow()
+	local context = colony.Context
+	context.Grid = Navigation.GetGrid(context.Data, context.Grid)
+	arriveGroup(colony, DayCycle.GetDay(now), math.max(count or 1, 1), nil, now)
+	return true
+end
+
 function ColonistController.Start()
 	if started then
 		return
@@ -638,6 +866,11 @@ function ColonistController.Start()
 	Net:RemoteEvent("ColonistsState")
 	Net:RemoteEvent("ColonistMotions")
 	Net:RemoteEvent("ColonistTalkEnded")
+	Net:RemoteEvent("ColonistCarriage")
+	Net:Handle("GetCarriages", function(player: Player): { CarriageData.Trip }?
+		local colony = colonies[player]
+		return if colony then getCarriages(colony, workspace:GetServerTimeNow()) else nil
+	end)
 	Net:Handle("GetColonists", function(player: Player): any
 		local colony = colonies[player]
 		if not colony then
@@ -647,7 +880,9 @@ function ColonistController.Start()
 	end)
 	Net:Handle("WakeColonist", onWake)
 	Net:Handle("GiveColonist", onGive)
+	Net:Handle("SetColonistHair", onSetHair)
 	InventoryController.RegisterBag("Colonist", { Resolve = resolveCarried, Sync = syncColonists })
+	InventoryController.RegisterBag("Gear", { Resolve = resolveGear, Sync = syncColonists })
 
 	Players.PlayerRemoving:Connect(function(player)
 		local colony = colonies[player]

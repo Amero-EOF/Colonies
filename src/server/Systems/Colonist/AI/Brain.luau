@@ -10,6 +10,7 @@ const ColonistData = require(Shared.Colonist.ColonistData)
 const DayCycle = require(Shared.Time.DayCycle)
 const InventoryTypes = require(Shared.Inventory.InventoryTypes)
 const ItemsList = require(Shared.Inventory.ItemsList)
+const WeatherData = require(Shared.Weather.WeatherData)
 const BehaviorTree = require(script.Parent.BehaviorTree5)
 const Agent = require(script.Parent.Agent)
 const Jobs = require(script.Parent.Jobs)
@@ -28,6 +29,9 @@ const WANDER_RADIUS = 40
 const FUNERAL_RADIUS = 8
 -- Studs between colonists sleeping at the same home
 const BED_SPACING = 3
+-- Seconds between checks that a sleeper's bed is still where he lies (an upgrade finished at
+-- night moves the beds, or a new home is assigned)
+const BED_CHECK_TIME = 1
 
 -- Food, plus edible crops (Carrot, Potato); eaten in this order
 const FOOD_IDS = ItemsList.GetFoodIds()
@@ -70,7 +74,12 @@ function Brain.GetMode(agent: Agent, now: number): Mode
 	if funeral and now < funeral.Until then
 		return "Funeral"
 	end
-	if DayCycle.IsNight(now) and now >= agent.AwakeUntil then
+	-- Solar Wind keeps everyone up working through its night (no penalty, unlike being woken)
+	if
+		DayCycle.IsNight(now)
+		and now >= agent.AwakeUntil
+		and not WeatherData.GetCurrent().WorkAtNight
+	then
 		return "Sleep"
 	end
 	-- Stands still while the player talks to it (bedtime ends the conversation)
@@ -119,6 +128,42 @@ local function bedSpot(agent: Agent): (Vector3?, Vector3?)
 	return Navigation.Snap(agent.Context.Grid, door + Vector3.new(offset, 0, 0)), centre
 end
 
+-- Its own Bed attachment (height and all) to lie in, if its home has beds
+local function bedPose(agent: Agent): CFrame?
+	return Tasks.SpotCFrameOf(agent, agent.Colonist.Home, "Bed", "Home")
+end
+
+-- Lies in its bed until the brain switches mode. When its bed moves while it sleeps (its home
+-- upgraded at night, or it got a new home), it is put straight into the new one.
+local function sleep()
+	return BehaviorTree.Task({
+		start = function(agent: Agent, now: number)
+			agent.Status = "Sleeping"
+			agent.Blackboard.BedCheckAt = now + BED_CHECK_TIME
+			agent.Blackboard.BedHome = agent.Colonist.Home or false
+			Agent.SetAction(agent, "Sleep", agent.Motion.LookAt, now, bedPose(agent))
+		end,
+		run = function(agent: Agent, now: number)
+			if now < agent.Blackboard.BedCheckAt then
+				return Tasks.RUNNING
+			end
+			agent.Blackboard.BedCheckAt = now + BED_CHECK_TIME
+			local home = agent.Colonist.Home or false
+			local pose = bedPose(agent)
+			if pose == agent.Motion.Pose and home == agent.Blackboard.BedHome then
+				return Tasks.RUNNING
+			end
+			agent.Blackboard.BedHome = home
+			local spot, lookAt = bedSpot(agent)
+			if spot then
+				Agent.Teleport(agent, spot, now)
+				Agent.SetAction(agent, "Sleep", lookAt, now, pose)
+			end
+			return Tasks.RUNNING
+		end,
+	})
+end
+
 local function funeralSpot(agent: Agent): (Vector3?, Vector3?)
 	local funeral = agent.Context.Funeral
 	if not funeral then
@@ -153,34 +198,66 @@ end
 
 -------- Steps --------
 
--- Eats Food (or edible crops) from a bag until full
-local function eatFrom(agent: Agent, storage: InventoryTypes.Bag): boolean
-	local colonist = agent.Colonist
-	local wanted = math.ceil(
-		(ColonistData.MAX_SATURATION - colonist.Saturation) / ColonistData.FOOD_SATURATION
-	)
-	local eaten = 0
+-- Colony storage food in eating order: the Granary's preferred food first (while there is
+-- any; the normal order takes over when it runs out), then the rest
+local function storedFoodOrder(agent: Agent): { number }
+	local data = agent.Context.Data
+	local preferred = data.PreferredFood
+	if
+		not preferred
+		or BuildingUnlocks.GetLevel(data.Buildings, "Granary") < 1
+		or Bag.CountItem(data.Storage, preferred) <= 0
+	then
+		return FOOD_IDS
+	end
+	local order = { preferred }
 	for _, id in FOOD_IDS do
-		local left = math.max(wanted, 1) - eaten
-		if left <= 0 then
+		if id ~= preferred then
+			table.insert(order, id)
+		end
+	end
+	return order
+end
+
+-- Eats Food (or edible crops) from a bag until full, in `order`
+local function eatFrom(agent: Agent, storage: InventoryTypes.Bag, order: { number }): boolean
+	local colonist = agent.Colonist
+	local now = workspace:GetServerTimeNow()
+	local ateAny = false
+	for _, id in order do
+		local missing = ColonistData.MAX_SATURATION - colonist.Saturation
+		if missing <= 0 and ateAny then
 			break
 		end
-		eaten += Bag.RemoveItem(storage, id, left)
+		local metadata = ItemsList.GetMetadata(id)
+		local saturation = metadata.Saturation or ColonistData.FOOD_SATURATION
+		local eaten = Bag.RemoveItem(storage, id, math.max(math.ceil(missing / saturation), 1))
+		if eaten > 0 then
+			ateAny = true
+			colonist.Saturation =
+				math.min(colonist.Saturation + eaten * saturation, ColonistData.MAX_SATURATION)
+			-- A stronger (or the only active) boost replaces the current one and resets its timer
+			local amount = metadata.SpeedBoost or 0
+			local current = colonist.SpeedBoost
+			if amount > 0 and (not current or current.Until <= now or amount >= current.Amount) then
+				colonist.SpeedBoost = {
+					Id = tostring(id),
+					Amount = amount,
+					Until = now + ColonistData.FOOD_BOOST_TIME,
+				}
+			end
+		end
 	end
-	colonist.Saturation = math.min(
-		colonist.Saturation + eaten * ColonistData.FOOD_SATURATION,
-		ColonistData.MAX_SATURATION
-	)
 	agent.Context.SyncColony()
-	return eaten > 0
+	return ateAny
 end
 
 local function eatOwn(agent: Agent): boolean
-	return eatFrom(agent, agent.Colonist.Carried)
+	return eatFrom(agent, agent.Colonist.Carried, FOOD_IDS)
 end
 
 local function eatStored(agent: Agent): boolean
-	return eatFrom(agent, agent.Context.Data.Storage)
+	return eatFrom(agent, agent.Context.Data.Storage, storedFoodOrder(agent))
 end
 
 local function depart(agent: Agent): boolean
@@ -206,6 +283,11 @@ local function wanderStatus(agent: Agent): string
 		return "Playing"
 	end
 	return "Wandering (unemployed)"
+end
+
+-- Children hop about while they play
+local function wanderAction(agent: Agent): "Jump" | "Idle"
+	return if wanderStatus(agent) == "Playing" then "Jump" else "Idle"
 end
 
 local function build()
@@ -238,13 +320,13 @@ local function build()
 				nodes = {
 					Tasks.Is("Mode", "Sleep"),
 					Tasks.MoveTo(bedSpot, "Going to bed"),
-					Tasks.Hold("Sleep", "Sleeping"),
+					sleep(),
 				},
 			}),
 			BehaviorTree.Sequence({
 				nodes = {
 					Tasks.Is("Mode", "Talk"),
-					Tasks.Hold("Idle", "Talking with you"),
+					Tasks.Hold("Talk", "Talking with you"),
 				},
 			}),
 			BehaviorTree.Sequence({
@@ -290,7 +372,7 @@ local function build()
 			BehaviorTree.Sequence({
 				nodes = {
 					Tasks.MoveTo(wanderSpot, wanderStatus),
-					Tasks.Wait(2, 6, "Idle", wanderStatus),
+					Tasks.Wait(2, 6, wanderAction, wanderStatus),
 				},
 			}),
 		},

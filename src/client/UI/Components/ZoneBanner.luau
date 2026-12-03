@@ -52,9 +52,12 @@ local function ZoneBanner()
 		if zone == "Colony" then
 			if not BuildingUnlocks.IsTownHallBuilt(ColonyStore.Buildings()) then
 				local builderHut = ColonyStore.GetBuilding("BuilderHut")
-				return if builderHut and builderHut.Level >= 1
-					then "Build your Town Hall to settle"
-					else "Build a Builder's Hut to get started"
+				if builderHut and builderHut.Level >= 1 then
+					return "Build your Town Hall to settle"
+				end
+				return if ColonyStore.GetBuilding("Workshop")
+					then "Build a Builder's Hut"
+					else "Place your Crafting Bench to get started"
 			end
 			return `Town Hall level {townHallLevel() or 0}`
 		end

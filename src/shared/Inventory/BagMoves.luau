@@ -5,6 +5,7 @@ const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const Shared = ReplicatedStorage.Shared
 
 const BagSizes = require(Shared.Inventory.BagSizes)
+const EquipmentData = require(Shared.Equipment.EquipmentData)
 const InventoryTypes = require(Shared.Inventory.InventoryTypes)
 const ItemsList = require(Shared.Inventory.ItemsList)
 
@@ -29,10 +30,17 @@ const BagMoves = {
 	MAX_MOVES = MAX_MOVES,
 	BACKPACK = "Backpack",
 	STORAGE = "Storage",
+	-- The player's armor slots
+	EQUIPMENT = "Equipment",
 }
 
 function BagMoves.HutRef(buildingId: string): string
 	return `Hut/{buildingId}`
+end
+
+-- A PrivateStorage building's bag (Royal Vault)
+function BagMoves.VaultRef(buildingId: string): string
+	return `Vault/{buildingId}`
 end
 
 function BagMoves.ColonistRef(colonistId: number): string
@@ -40,6 +48,11 @@ function BagMoves.ColonistRef(colonistId: number): string
 end
 
 -- "Hut/BuilderHut" -> "Hut", "BuilderHut"; "Backpack" -> "Backpack", nil
+-- A colonist's armor and tool slots
+function BagMoves.GearRef(colonistId: number): string
+	return `Gear/{colonistId}`
+end
+
 function BagMoves.ParseRef(ref: string): (string, string?)
 	local kind, id = string.match(ref, "^(%a+)/(.+)$")
 	if kind and id then
@@ -48,7 +61,12 @@ function BagMoves.ParseRef(ref: string): (string, string?)
 	return ref, nil
 end
 
+-- Slots of a bag: its own Metadata.Slots, else its type's BagSizes
 function BagMoves.GetSlotsCount(bag: Bag): number
+	local metadata = bag.Metadata
+	if metadata and metadata.Slots then
+		return metadata.Slots
+	end
 	local itemType = ItemsList.GetItemName(bag.UniqueID)
 	return if itemType then BagSizes[itemType] or 0 else 0
 end
@@ -60,6 +78,22 @@ function BagMoves.GetStack(bag: Bag, slot: number): ItemStack?
 		end
 	end
 	return nil
+end
+
+-- Equipment bags only take armor in its own slot and a tool in the tool slot
+function BagMoves.Accepts(bag: Bag, slot: number, uniqueID: number): boolean
+	local bagType = ItemsList.GetItemName(bag.UniqueID)
+	if
+		bagType ~= EquipmentData.PLAYER_BAG.ItemType
+		and bagType ~= EquipmentData.COLONIST_BAG.ItemType
+	then
+		return true
+	end
+	return EquipmentData.Fits(
+		slot,
+		ItemsList.GetItemName(uniqueID),
+		bagType == EquipmentData.PLAYER_BAG.ItemType
+	)
 end
 
 -- Copy whose stacks can be changed without touching the original
@@ -124,6 +158,16 @@ function BagMoves.Move(
 
 	local maxStack = ItemsList.GetMaxStack(source.UniqueID)
 	local target = BagMoves.GetStack(to, toSlot)
+	if
+		not BagMoves.Accepts(to, toSlot, source.UniqueID)
+		or (
+			target
+			and target.UniqueID ~= source.UniqueID
+			and not BagMoves.Accepts(from, fromSlot, target.UniqueID)
+		)
+	then
+		return false, "That doesn't go there"
+	end
 
 	if not target then
 		if count > maxStack then

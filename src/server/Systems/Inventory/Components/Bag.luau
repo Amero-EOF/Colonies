@@ -6,6 +6,7 @@ const Shared = ReplicatedStorage.Shared
 const InventoryFolder = Shared.Inventory
 
 const InventoryTypes = require(InventoryFolder.InventoryTypes)
+const BagMoves = require(InventoryFolder.BagMoves)
 const BagSizes = require(InventoryFolder.BagSizes)
 const ItemsList = require(InventoryFolder.ItemsList)
 
@@ -31,8 +32,7 @@ function Bag.new(bagItem: Item): BagData
 end
 
 function Bag.GetSlotsCount(bag: BagData): number
-	local itemType = ItemsList.GetItemName(bag.UniqueID)
-	return if itemType then BagSizes[itemType] or 0 else 0
+	return BagMoves.GetSlotsCount(bag)
 end
 
 function Bag.GetStack(bag: BagData, slot: number): ItemStack?
@@ -51,6 +51,28 @@ local function getFreeSlot(bag: BagData): number?
 		end
 	end
 	return nil
+end
+
+-- Overrides the slot count of the bag's type (nil = back to BagSizes). Stacks in slots that no
+-- longer exist move to free ones; returns the stacks that don't fit any more (taken out).
+function Bag.SetSlots(bag: BagData, slots: number?): { ItemStack }
+	bag.Metadata.Slots = slots
+	local count = Bag.GetSlotsCount(bag)
+	local overflow = {}
+	for i = #bag.Items, 1, -1 do
+		local stack = bag.Items[i]
+		if stack.Slot <= count then
+			continue
+		end
+		local free = getFreeSlot(bag)
+		if free then
+			stack.Slot = free
+		else
+			table.remove(bag.Items, i)
+			table.insert(overflow, stack)
+		end
+	end
+	return overflow
 end
 
 -- How many more of an item fit (topping up stacks and filling empty slots)
@@ -170,6 +192,17 @@ function Bag.TransferAll(from: BagData, to: BagData, skip: ((uniqueID: number) -
 	for i = #from.Items, 1, -1 do
 		local stack = from.Items[i]
 		if skip and skip(stack.UniqueID) then
+			continue
+		end
+		-- Worn tools and armor keep their durability: the stack itself moves
+		if stack.Durability then
+			local free = getFreeSlot(to)
+			if free then
+				table.remove(from.Items, i)
+				stack.Slot = free
+				table.insert(to.Items, stack)
+				moved += stack.Quantity
+			end
 			continue
 		end
 		local leftover = Bag.AddItem(to, stack.UniqueID, stack.Quantity)

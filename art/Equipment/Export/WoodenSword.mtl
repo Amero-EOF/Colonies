@@ -1,0 +1,11 @@
+newmtl darkwood
+Kd 1 1 1
+map_Kd ../Textures/darkwood.png
+
+newmtl grip
+Kd 1 1 1
+map_Kd ../Textures/grip.png
+
+newmtl woodhead
+Kd 1 1 1
+map_Kd ../Textures/woodhead.png

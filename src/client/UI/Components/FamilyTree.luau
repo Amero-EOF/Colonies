@@ -21,7 +21,6 @@ type Family = ColonistTypes.Family
 type Member = {
 	Id: number,
 	Name: string,
-	Gender: ColonistTypes.Gender,
 	Family: Family,
 	-- Second line on the card: job, "Child", "Died"...
 	Subtitle: string,
@@ -35,8 +34,7 @@ type Layout = { Cards: { Card }, Links: { Link }, Size: Vector2, FocusCentre: Ve
 const TEXT_COLOR = Color3.new(1, 1, 1)
 const MUTED_COLOR = Color3.fromRGB(170, 170, 170)
 const FOCUS_COLOR = Color3.fromRGB(70, 90, 140)
-const MALE_COLOR = Color3.fromRGB(52, 62, 78)
-const FEMALE_COLOR = Color3.fromRGB(78, 52, 66)
+const MEMBER_COLOR = Color3.fromRGB(52, 62, 78)
 const GONE_COLOR = Color3.fromRGB(40, 40, 40)
 const CHILD_LINE_COLOR = Color3.fromRGB(150, 150, 150)
 const MARRIAGE_LINE_COLOR = Color3.fromRGB(230, 190, 90)
@@ -71,7 +69,6 @@ local function getMember(id: number?): Member?
 		return {
 			Id = colonist.Id,
 			Name = colonist.Name,
-			Gender = colonist.Gender,
 			Family = colonist.Family,
 			Subtitle = colonist.Job or (if colonist.Age == "Child" then "Child" else "Unemployed"),
 			Gone = false,
@@ -82,7 +79,6 @@ local function getMember(id: number?): Member?
 		return {
 			Id = departed.Id,
 			Name = departed.Name,
-			Gender = departed.Gender,
 			Family = departed.Family,
 			Subtitle = if departed.Fate == "Died" then "Died" else "Left the colony",
 			Gone = true,
@@ -106,13 +102,10 @@ local function getMembers(ids: { number }): { Member }
 	return members
 end
 
--- Father before mother
+-- Oldest parent first
 local function getParents(member: Member): { Member }
 	local parents = getMembers(member.Family.Parents)
 	table.sort(parents, function(a, b)
-		if a.Gender ~= b.Gender then
-			return a.Gender == "Male"
-		end
 		return a.Id < b.Id
 	end)
 	return parents
@@ -169,7 +162,7 @@ local function layout(focus: Member): Layout
 			return Vector2.new(centreX, rowY(row) + CARD_H), centreX
 		end
 		local offset = (CARD_W + COUPLE_GAP) / 2
-		local memberOnLeft = not (member.Gender == "Female" and spouse.Gender == "Male")
+		local memberOnLeft = member.Id < spouse.Id
 		local memberX = if memberOnLeft then centreX - offset else centreX + offset
 		local spouseX = if memberOnLeft then centreX + offset else centreX - offset
 		addCard(member, memberX, row)
@@ -356,11 +349,7 @@ end
 local function drawCard(card: Card, focusId: number, offset: Vector2)
 	local member = card.Member
 	local isFocus = member.Id == focusId
-	local color = if isFocus
-		then FOCUS_COLOR
-		elseif member.Gone then GONE_COLOR
-		elseif member.Gender == "Male" then MALE_COLOR
-		else FEMALE_COLOR
+	local color = if isFocus then FOCUS_COLOR elseif member.Gone then GONE_COLOR else MEMBER_COLOR
 
 	return create("TextButton")({
 		Position = UDim2.fromOffset(card.X + offset.X, card.Y + offset.Y),

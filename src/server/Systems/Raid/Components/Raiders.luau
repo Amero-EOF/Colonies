@@ -62,6 +62,8 @@ export type Raid = {
 	Retreating: boolean,
 	-- The "they're stealing" toast was shown
 	StealAnnounced: boolean,
+	-- Item quantity the raid may still take; set on the first steal (STEAL_SHARE of the storage)
+	StealBudget: number?,
 	-- Navigation grid key the raiders' paths were made for
 	GridKey: string,
 	Killed: number,

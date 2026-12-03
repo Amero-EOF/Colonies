@@ -47,8 +47,8 @@ local function makePart(
 	part.Color = color
 	part.CFrame = cframe
 	part.Anchored = true
-	-- Players bump into the cart, not the merchant himself
-	part.CanCollide = string.sub(name, 1, 4) == "Cart"
+	-- Players bump into the tent, not the merchant himself
+	part.CanCollide = string.sub(name, 1, 4) == "Tent"
 	part.CanTouch = false
 	part.CanQuery = name == "Torso" or part.CanCollide
 	part.TopSurface = Enum.SurfaceType.Smooth
@@ -60,7 +60,68 @@ local function makePart(
 	return part
 end
 
--- Block figure in a robe and wide-brimmed hat with his covered cart behind him.
+-- Plain-part stand-in while ReplicatedStorage.MerchantTent is missing: same footprint,
+-- pivot at its ground centre, opening facing -Z
+local function buildPlaceholderTent(): Model
+	local tent = Instance.new("Model")
+	tent.Name = MerchantData.TENT_MODEL_NAME
+	const size = MerchantData.TENT_SIZE
+	const halfX = size.X / 2 - 0.3
+	const halfZ = size.Y / 2 - 0.3
+	for _, x in { -halfX, halfX } do
+		for _, z in { -halfZ, halfZ } do
+			makePart(
+				tent,
+				"TentPole",
+				Vector3.new(0.4, 7, 0.4),
+				DARK_WOOD_COLOR,
+				CFrame.new(x, 3.5, z)
+			)
+		end
+	end
+	makePart(
+		tent,
+		"TentRoof",
+		Vector3.new(size.X + 1, 0.4, size.Y + 1),
+		CANOPY_COLOR,
+		CFrame.new(0, 7.2, 0)
+	)
+	makePart(
+		tent,
+		"TentBack",
+		Vector3.new(size.X, 7, 0.2),
+		STRIPE_COLOR,
+		CFrame.new(0, 3.5, halfZ + 0.3)
+	)
+	makePart(
+		tent,
+		"TentCounter",
+		Vector3.new(size.X - 2, 2.5, 1.2),
+		WOOD_COLOR,
+		CFrame.new(0, 1.25, -halfZ + 1)
+	)
+	tent.WorldPivot = CFrame.new()
+	return tent
+end
+
+-- The Blockbench tent from ReplicatedStorage, or the stand-in
+local function getTent(): Model
+	local template = ReplicatedStorage:FindFirstChild(MerchantData.TENT_MODEL_NAME)
+	if template and template:IsA("Model") then
+		local tent = template:Clone()
+		for _, part in tent:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.Anchored = true
+				part.CanTouch = false
+			end
+		end
+		return tent
+	end
+	warn("[MerchantNpc] ReplicatedStorage.MerchantTent is missing; using a placeholder")
+	return buildPlaceholderTent()
+end
+
+-- Block figure in a robe and wide-brimmed hat with his market tent behind him.
 -- Built around the origin at his feet, facing -Z.
 local function buildModel(): (Model, Part, Part)
 	local model = Instance.new("Model")
@@ -102,54 +163,9 @@ local function buildModel(): (Model, Part, Part)
 		true
 	)
 
-	-- The cart
-	makePart(model, "CartBed", Vector3.new(4, 1, 5), WOOD_COLOR, CFrame.new(0, 1.8, 4.5))
-	for _, x in { -2.2, 2.2 } do
-		makePart(
-			model,
-			"CartWheel",
-			Vector3.new(0.4, 2, 2),
-			DARK_WOOD_COLOR,
-			CFrame.new(x, 1, 4.5),
-			true
-		)
-		makePart(
-			model,
-			"CartShaft",
-			Vector3.new(0.3, 0.3, 3),
-			DARK_WOOD_COLOR,
-			CFrame.new(x * 0.7, 1.8, 8.5)
-		)
-		for _, z in { 2.3, 6.7 } do
-			makePart(
-				model,
-				"CartPost",
-				Vector3.new(0.3, 3, 0.3),
-				DARK_WOOD_COLOR,
-				CFrame.new(x * 0.8, 3.8, z)
-			)
-		end
-	end
-	makePart(model, "CartCanopy", Vector3.new(4.4, 0.3, 5.4), CANOPY_COLOR, CFrame.new(0, 5.4, 4.5))
-	for _, z in { 2.7, 4.5, 6.3 } do
-		makePart(
-			model,
-			"CartStripe",
-			Vector3.new(4.45, 0.32, 0.8),
-			STRIPE_COLOR,
-			CFrame.new(0, 5.4, z)
-		)
-	end
-	makePart(model, "CartCrate", Vector3.new(1.2, 1.2, 1.2), WOOD_COLOR, CFrame.new(-0.9, 2.9, 3.8))
-	makePart(model, "CartCrate", Vector3.new(1, 1, 1), GOLD_COLOR, CFrame.new(0.9, 2.8, 5.2))
-	makePart(
-		model,
-		"CartBarrel",
-		Vector3.new(1.4, 1.1, 1.1),
-		DARK_WOOD_COLOR,
-		CFrame.new(0.6, 3, 3.4) * UPRIGHT,
-		true
-	)
+	local tent = getTent()
+	tent:PivotTo(MerchantData.TENT_OFFSET)
+	tent.Parent = model
 
 	-- With a PrimaryPart the model pivots on it (WorldPivot is ignored), so move the torso's
 	-- pivot down to his feet; otherwise PivotTo sinks him 3 studs into the ground
@@ -230,7 +246,7 @@ local function MerchantNpc(props: Props): Model
 	local connection = RunService.RenderStepped:Connect(function()
 		local t = os.clock()
 		local wave = math.max(math.sin(t * 0.8), 0)
-		local angle = -wave * math.rad(150) + math.sin(t * 6) * math.rad(15) * wave
+		local angle = wave * math.rad(150) + math.sin(t * 6) * math.rad(15) * wave
 		rightArm.CFrame = pivot
 			* CFrame.new(SHOULDER)
 			* CFrame.Angles(angle, 0, 0)

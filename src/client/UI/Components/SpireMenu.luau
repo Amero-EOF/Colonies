@@ -69,7 +69,9 @@ local function SpireMenu(props: Props)
 						return if unlocked() then UNLOCKED_COLOR else LOCKED_COLOR
 					end,
 					Text = function()
-						return if unlocked() then area.Name else `{area.Name} (Spire Lv {area.UnlockLevel})`
+						return if unlocked()
+							then area.Name
+							else `{area.Name} (Spire Lv {area.UnlockLevel})`
 					end,
 					Activated = function()
 						if unlocked() then

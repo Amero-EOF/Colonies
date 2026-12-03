@@ -9,6 +9,7 @@ const BuildingBlueprint = require(Shared.Buildings.BuildingBlueprint)
 const BuildingData = require(Shared.Buildings.BuildingData)
 const ColonistData = require(Shared.Colonist.ColonistData)
 const ColonyTypes = require(Shared.Colony.ColonyTypes)
+const DayCycle = require(Shared.Time.DayCycle)
 const ItemsList = require(Shared.Inventory.ItemsList)
 const BehaviorTree = require(script.Parent.Parent.BehaviorTree5)
 const Agent = require(script.Parent.Parent.Agent)
@@ -104,13 +105,13 @@ local function describe(cost: Cost): string
 	return table.concat(parts, ", ")
 end
 
-local function getPartTime(agent: Agent, cost: Cost): number
-	local units = 0
-	for _, amount in cost do
-		units += amount
-	end
+-- Fixed per building and tier: higher tiers place each part slower
+local function getPartTime(agent: Agent, order: WorkOrder): number
+	local info = BuildingData[order.BuildingId]
+	local times = (info and info.PartTimes) or ColonistData.BUILD_PART_TIMES
+	local base = times[math.clamp(order.TargetLevel, 1, #times)]
 	local adaptability = agent.Colonist.Skills.Adaptability or 0
-	return (ColonistData.BUILD_PART_TIME + ColonistData.BUILD_TIME_PER_UNIT * units)
+	return DayCycle.Duration(base)
 		/ (1 + adaptability / ColonistData.ADAPTABILITY_SCALE)
 		/ speedMultiplier
 end
@@ -274,7 +275,7 @@ local function buildTask()
 			agent.Status = `Building the {getSiteName(agent)} ({order.Progress}/{order.TotalParts})`
 			Agent.SetAction(agent, "Build", centre, now)
 			local cost = getNextPartCost(order)
-			agent.Blackboard.PartDoneAt = now + (if cost then getPartTime(agent, cost) else 0)
+			agent.Blackboard.PartDoneAt = now + (if cost then getPartTime(agent, order) else 0)
 		end,
 		run = function(agent: Agent, now: number)
 			local order = getOrder(agent)
@@ -318,7 +319,7 @@ local function buildTask()
 			if not nextCost or not covers(agent, nextCost) then
 				return SUCCESS
 			end
-			agent.Blackboard.PartDoneAt = now + getPartTime(agent, nextCost)
+			agent.Blackboard.PartDoneAt = now + getPartTime(agent, order)
 			return RUNNING
 		end,
 	})
@@ -349,7 +350,7 @@ function Builder.Node()
 									Tasks.Wait(
 										PICKUP_TIME,
 										PICKUP_TIME,
-										"Idle",
+										"Carry",
 										"Loading materials"
 									),
 									Tasks.Do(loadMaterials),
@@ -367,7 +368,7 @@ function Builder.Node()
 			BehaviorTree.Sequence({
 				nodes = {
 					Tasks.MoveTo(hutDoor, "Going to the Builder's Hut"),
-					Tasks.Wait(IDLE_TIME, IDLE_TIME, "Work", getWaitStatus),
+					Tasks.Wait(IDLE_TIME, IDLE_TIME, "Wait", getWaitStatus),
 				},
 			}),
 		},

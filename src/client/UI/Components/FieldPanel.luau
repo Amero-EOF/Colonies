@@ -56,6 +56,8 @@ const DETAILS_WIDTH = 140
 const PANEL_HEIGHT = FAN_SIZE
 -- Seconds between growth updates
 const TICK = 0.5
+-- Seeds planting one wedge takes (one per furrow, all at once)
+const SEEDS_PER_WEDGE = FarmData.ROWS_PER_WEDGE
 
 -- Which part of the field a fan cell (in hut-local studs) belongs to
 type CellKind = "Outside" | "Hut" | "Path" | "Wedge"
@@ -96,8 +98,9 @@ local function getSeedCount(seedItem: string): number
 end
 
 -- The Farmer's Hut "Field" tab: the field drawn as a fan (hut in the middle, six wedges around
--- it). Click an unlocked wedge, then pick a crop for it or remove it. Each wedge shows its crop,
--- growth stage and a progress bar; locked wedges show the hut level that unlocks them.
+-- it). Click an unlocked wedge, then pick a crop for it or remove it; planting it takes
+-- SEEDS_PER_WEDGE seeds once. Each wedge shows its crop, growth stage and a progress bar;
+-- locked wedges show the hut level that unlocks them.
 local function FieldPanel(layoutOrder: number)
 	local now = source(workspace:GetServerTimeNow())
 	local selected = source(nil :: number?)
@@ -156,7 +159,7 @@ local function FieldPanel(layoutOrder: number)
 			end
 			local name = info.Name
 			if not plot.PlantedAt then
-				return `{name}\nto plant`
+				return `{name}\n{SEEDS_PER_WEDGE} seeds`
 			end
 			return `{name}\n{FarmData.GetStage(plot, now())}/{FarmData.STAGES}`
 		end)
@@ -308,7 +311,7 @@ local function FieldPanel(layoutOrder: number)
 			TextColor3 = TEXT_COLOR,
 			TextSize = 13,
 			Text = function()
-				return `{info.Name} ({getSeedCount(info.SeedItem)} seeds)`
+				return `{info.Name} ({getSeedCount(info.SeedItem)}/{SEEDS_PER_WEDGE} seeds)`
 			end,
 			Activated = function()
 				local wedge = selected()
@@ -379,7 +382,7 @@ local function FieldPanel(layoutOrder: number)
 				Text = function()
 					local wedge = selected()
 					if not wedge then
-						return "Crops regrow after every harvest."
+						return `Planting takes {SEEDS_PER_WEDGE} seeds (1 per row); crops regrow after every harvest.`
 					end
 					if not FarmData.IsUnlocked(wedge, level()) then
 						return `Unlocks at Lv {FarmData.WEDGE_UNLOCK_LEVEL[wedge]}`
@@ -387,19 +390,22 @@ local function FieldPanel(layoutOrder: number)
 					local plot = getPlot(wedge)
 					local info = FarmData.GetCrop(plot.Crop)
 					if not info then
-						return "Pick a crop to plant here."
+						return `Pick a crop to plant here ({SEEDS_PER_WEDGE} seeds).`
 					end
 					if not plot.PlantedAt then
-						return `Waiting for the Farmer to plant it (uses 1 {info.Name} Seed)`
+						local have = getSeedCount(info.SeedItem)
+						return `Waiting for the Farmer to plant it (uses {SEEDS_PER_WEDGE} {info.Name} Seeds, have {have})`
 					end
 					local stage = FarmData.GetStage(plot, now())
 					if stage >= FarmData.STAGES then
 						return `Stage {stage}/{FarmData.STAGES}: ripe, waiting for the harvest`
 					end
-					local left = math.ceil(
-						FarmData.GetGrowTime(info.Id) * (1 - FarmData.GetProgress(plot, now()))
-					)
-					return `Stage {stage}/{FarmData.STAGES}: ripe in {left}s`
+					-- Weather speeds growth up, slows it or (Snow) freezes it
+					local timeLeft = FarmData.GetTimeLeft(plot, now())
+					if not timeLeft then
+						return `Stage {stage}/{FarmData.STAGES}: not growing in this weather`
+					end
+					return `Stage {stage}/{FarmData.STAGES}: ripe in {math.ceil(timeLeft)}s`
 				end,
 			}),
 			show(function()

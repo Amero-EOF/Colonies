@@ -8,6 +8,7 @@ const Packages = ReplicatedStorage.Packages
 const Shared = ReplicatedStorage.Shared
 
 const vide = require(Packages.vide)
+const BuildingAmbience = require(script.Parent.BuildingAmbience)
 const BuildingBlueprint = require(Shared.Buildings.BuildingBlueprint)
 const BuildingData = require(Shared.Buildings.BuildingData)
 const BuildingModels = require(Shared.Buildings.BuildingModels)
@@ -29,13 +30,14 @@ type SavedBuilding = ColonyTypes.SavedBuilding
 type BuildingId = BuildingTypes.BuildingId
 
 const PLOT_COLOR = Color3.fromRGB(86, 150, 60)
--- Studs past a building's footprint its prompts reach
-const PROMPT_REACH = 16
--- Prompts sit near the base so tall buildings keep them on screen
-const PROMPT_HEIGHT = 4
--- Studs between the Town Hall's two prompts and its centre
-const SIDE_OFFSET = 6
+-- Studs past a building's footprint the character can click it from
+const CLICK_REACH = 16
 const HIDE_CHECK_INTERVAL = 0.25
+-- Seconds between checks that a clicked-open panel's building is still in reach
+const CLICK_CHECK_INTERVAL = 0.25
+-- ClickDetector range: any visible building is clickable, then CLICK_REACH decides (with a
+-- "walk closer" note) so the distance is from the character, not the camera
+const DETECTOR_DISTANCE = 1000
 -- Unbuilt parts (construction sites, and the pieces the next level adds) are untextured shadows
 const SHADOW_COLOR = Color3.new(0, 0, 0)
 const SHADOW_TRANSPARENCY = 0.7
@@ -90,9 +92,32 @@ const shownBuilt: { [BasePart]: boolean } = {}
 const replacedCollide: { [BasePart]: boolean } = {}
 
 -- The Town Hall mailbox drawn last (its prompt's text and flag follow unread mail)
-local mailboxPrompt: ProximityPrompt? = nil
 local mailboxFlag: BasePart? = nil
 local mailboxPivot = CFrame.new()
+
+-- Each building's panels as tabs (a click opens the first) and the reach clicks need, by id
+type ClickTarget = { Tabs: { ColonyStore.BuildingTab }, Reach: number }
+const clickTargets: { [string]: ClickTarget } = {}
+
+-- Shows the tab bar for a building whose panel was just opened
+local function showTabs(id: string)
+	local target = clickTargets[id]
+	if target then
+		ColonyStore.BuildingTabs({ Id = id, Tabs = target.Tabs })
+	end
+end
+
+-- Closes every panel of the building the tab bar belongs to
+local function closeTabs()
+	local current = ColonyStore.BuildingTabs()
+	if not current then
+		return
+	end
+	ColonyStore.BuildingTabs(nil)
+	for _, tab in current.Tabs do
+		tab.Open(false)
+	end
+end
 
 local function openStorage(target: string?): (boolean) -> ()
 	return function(open: boolean)
@@ -325,40 +350,9 @@ local function syncUpgrades()
 	end
 end
 
--- Prompt that opens a menu, which closes again when the player walks away. Sits on the model's
--- `{actionText}Prompt` attachment (BuildingSpots) when it has one; otherwise `side` shifts the
--- prompt along the building's X so two prompts don't overlap.
-local function addPrompt(
-	model: Model,
-	saved: SavedBuilding,
-	actionText: string,
-	menuOpen: (boolean) -> (),
-	key: Enum.KeyCode,
-	side: number
-)
-	local part = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
-	if not part then
-		return
-	end
-
-	local authored: Attachment? = nil
-	for _, descendant in model:GetDescendants() do
-		if descendant:IsA("Attachment") and descendant.Name == `{actionText}Prompt` then
-			authored = descendant
-			break
-		end
-	end
-	local attachment: Attachment
-	if authored then
-		attachment = authored
-	else
-		attachment = Instance.new("Attachment")
-		attachment.Name = `{actionText}PromptAttachment`
-		attachment.Parent = part
-		attachment.WorldPosition = (model:GetPivot() * CFrame.new(side, PROMPT_HEIGHT, 0)).Position
-	end
-
-	-- A crop field's prompts reach from its hut, not from the field's edge
+-- Studs from a building's pivot the character can click it from
+local function getReach(saved: SavedBuilding): number
+	-- A crop field is reached from its hut, not from the field's edge
 	local footprint = if BuildingData[saved.Id].Components.Field
 		then Vector2.new(FarmData.HUT_FOOTPRINT, FarmData.HUT_FOOTPRINT)
 		else BuildingModels.GetFootprint(saved.Id, saved.Level)
@@ -366,26 +360,71 @@ local function addPrompt(
 	if BuildingData[saved.Id].Components.Yard then
 		footprint = Vector2.new(YardData.HUT_FOOTPRINT, YardData.HUT_FOOTPRINT)
 	end
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = `{actionText}Prompt`
-	prompt.ActionText = actionText
-	prompt.ObjectText = BuildingData[saved.Id].Name
-	prompt.HoldDuration = 0
-	prompt.KeyboardKeyCode = key
-	prompt.RequiresLineOfSight = false
-	prompt.MaxActivationDistance = math.max(footprint.X, footprint.Y) / 2 + PROMPT_REACH
-	prompt.Parent = attachment
+	return math.max(footprint.X, footprint.Y) / 2 + CLICK_REACH
+end
 
-	prompt.Triggered:Connect(function()
-		menuOpen(true)
-	end)
-	prompt.PromptHidden:Connect(function()
-		-- Rebuilding the model (e.g. after an upgrade) also hides the prompt; only close when walking away
-		task.defer(function()
-			if prompt.Parent then
-				menuOpen(false)
+-- Horizontal studs from the local character to a building's pivot, or nil without a character
+local function getCharacterDistance(model: Model): number?
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") then
+		return nil
+	end
+	local offset = model:GetPivot().Position - root.Position
+	return Vector2.new(offset.X, offset.Z).Magnitude
+end
+
+-- Opens a building's panel (its first tab, or the named one) when the character is in reach.
+-- Clicking the building whose panels are already open keeps the tab that's showing.
+local function onBuildingClick(id: string, tabName: string?)
+	if ColonyStore.Placing() then
+		return
+	end
+	local model = ColonyStore.Models[id]
+	local target = clickTargets[id]
+	local distance = model and getCharacterDistance(model)
+	if not target or not distance then
+		return
+	end
+	if distance > target.Reach then
+		ColonyStore.Notify(`Walk closer to the {BuildingData[id :: any].Name}`)
+		return
+	end
+	local chosen = target.Tabs[1]
+	for _, tab in target.Tabs do
+		if tab.Name == tabName then
+			chosen = tab
+		end
+	end
+	local current = ColonyStore.BuildingTabs()
+	if current and current.Id == id then
+		if not tabName then
+			for _, tab in current.Tabs do
+				if tab.IsOpen() then
+					return
+				end
 			end
-		end)
+		end
+		chosen.Open(true)
+		for _, tab in current.Tabs do
+			if tab ~= chosen and tab.IsOpen() then
+				tab.Open(false)
+			end
+		end
+	else
+		closeTabs()
+		chosen.Open(true)
+	end
+	showTabs(id)
+end
+
+-- Clicking anything under `parent` (a building, or its mailbox) calls onBuildingClick
+local function addClickDetector(parent: Instance, id: string, tabName: string?)
+	local detector = Instance.new("ClickDetector")
+	detector.MaxActivationDistance = DETECTOR_DISTANCE
+	detector.Parent = parent
+	detector.MouseClick:Connect(function()
+		onBuildingClick(id, tabName)
 	end)
 end
 
@@ -458,16 +497,13 @@ local function createPlaceholderMailbox(): (Model, BasePart)
 	return model, flag
 end
 
--- Unread count on the prompt, and the placeholder's flag raised while there's unread mail
+-- The placeholder's flag raised while there's unread mail
 local function updateMailbox()
 	local unread = 0
 	for _, mail in ColonyStore.Mail() do
 		if not mail.Read then
 			unread += 1
 		end
-	end
-	if mailboxPrompt then
-		mailboxPrompt.ObjectText = if unread > 0 then `Mailbox ({unread} new)` else "Mailbox"
 	end
 	if mailboxFlag then
 		mailboxFlag.CFrame = mailboxPivot
@@ -517,29 +553,8 @@ local function createMailbox(model: Model, saved: SavedBuilding)
 	mailbox:PivotTo(mailboxPivot)
 	mailbox.Parent = model
 
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "MailboxPrompt"
-	prompt.ActionText = "Check mail"
-	prompt.ObjectText = "Mailbox"
-	prompt.HoldDuration = 0
-	-- G: E/F are the Town Hall's prompts and T the merchant's
-	prompt.KeyboardKeyCode = Enum.KeyCode.G
-	prompt.RequiresLineOfSight = false
-	prompt.MaxActivationDistance = MailboxData.REACH
-	prompt.Parent = attachment
-	mailboxPrompt = prompt
-
-	prompt.Triggered:Connect(function()
-		ColonyStore.MailboxOpen(true)
-	end)
-	prompt.PromptHidden:Connect(function()
-		-- Rebuilding the Town Hall also hides the prompt; only close when walking away
-		task.defer(function()
-			if prompt.Parent then
-				ColonyStore.MailboxOpen(false)
-			end
-		end)
-	end)
+	-- Its own detector, so clicking the mailbox opens the Mail tab rather than the first
+	addClickDetector(mailbox, saved.Id, "Mail")
 
 	-- Called while the buildings effect runs; don't subscribe it to mail
 	vide.untrack(updateMailbox)
@@ -588,62 +603,84 @@ local function createBuilding(saved: SavedBuilding, folder: Folder, townHallBuil
 
 	local components = BuildingData[saved.Id].Components
 	local isTownHall = saved.Id == "TownHall"
-	-- Until the Town Hall is built, the Spire stands in for it: colony storage, the Manage
-	-- menu and the mailbox are there (BuildingUnlocks.GetHubId)
+	-- Until the Town Hall is built, the Spire holds the mailbox (BuildingUnlocks.GetHubId).
+	-- Colony storage and the Manage menu only come with the Town Hall.
 	local isSpireHub = components.Teleporter ~= nil and not townHallBuilt
 	if isSite then
 		return
 	end
-	if components.WorkerStorage then
-		addPrompt(model, saved, "Storage", openStorage(saved.Id), Enum.KeyCode.F, -SIDE_OFFSET)
-	end
-	if components.Storage then
-		addPrompt(
-			model,
-			saved,
-			"Storage",
-			openStorage(nil),
-			Enum.KeyCode.E,
-			if components.Teleporter then 0 else -SIDE_OFFSET
-		)
-	end
+	BuildingAmbience.Add(model)
 	if isSpireHub then
-		-- E stays the Spire's Teleport prompt
-		addPrompt(model, saved, "Storage", openStorage(nil), Enum.KeyCode.F, -SIDE_OFFSET)
-		addPrompt(model, saved, "Manage", ColonyStore.ManageOpen, Enum.KeyCode.R, SIDE_OFFSET)
 		createMailbox(model, saved)
 	end
+	local panelOpen: ((boolean) -> ())? = nil
 	if isTownHall then
-		addPrompt(model, saved, "Manage", ColonyStore.ManageOpen, Enum.KeyCode.F, SIDE_OFFSET)
 		createMailbox(model, saved)
 	elseif not components.Teleporter then
-		-- Upgrade and move panel; shares the building with a Storage prompt on F
-		local panelOpen = function(open: boolean)
+		-- Upgrade and move panel
+		local openPanel = function(open: boolean)
 			if open then
 				ColonyStore.BuildingPanelId(saved.Id)
 			elseif ColonyStore.BuildingPanelId() == saved.Id then
 				ColonyStore.BuildingPanelId(nil)
 			end
 		end
-		local hasStorage = components.Storage ~= nil or components.WorkerStorage ~= nil
-		addPrompt(
-			model,
-			saved,
-			"Manage",
-			panelOpen,
-			if hasStorage then Enum.KeyCode.F else Enum.KeyCode.E,
-			if hasStorage then SIDE_OFFSET else 0
-		)
+		panelOpen = openPanel
 	end
-	if components.Teleporter then
-		addPrompt(model, saved, "Teleport", ColonyStore.SpireMenuOpen, Enum.KeyCode.E, 0)
+	-- Every panel as a tab: the building's own (Manage, Teleport, Mail) first, then storage, then
+	-- the upgrade/move panel. A click opens the first.
+	local tabs: { ColonyStore.BuildingTab } = {}
+	local function addTab(name: string, open: (boolean) -> (), isOpen: () -> boolean)
+		table.insert(tabs, { Name = name, Open = open, IsOpen = isOpen })
+	end
+	local function storageTab(name: string, target: string?)
+		addTab(name, openStorage(target), function()
+			return ColonyStore.StorageOpen() and ColonyStore.StorageTarget() == target
+		end)
+	end
+	if isTownHall then
+		addTab("Manage", ColonyStore.ManageOpen, ColonyStore.ManageOpen)
+	elseif components.Teleporter then
+		addTab("Teleport", ColonyStore.SpireMenuOpen, ColonyStore.SpireMenuOpen)
+	end
+	if isTownHall or isSpireHub then
+		addTab("Mail", ColonyStore.MailboxOpen, ColonyStore.MailboxOpen)
+	end
+	-- The Crafting Bench opens straight into crafting; its upgrade/move panel is the Manage tab above
+	local isCraftingBench = components.Crafting ~= nil
+	if isCraftingBench then
+		addTab("Crafting", ColonyStore.CraftingOpen, ColonyStore.CraftingOpen)
+		if panelOpen then
+			addTab("Manage", panelOpen, function()
+				return ColonyStore.BuildingPanelId() == saved.Id
+			end)
+		end
+	end
+	if components.PrivateStorage then
+		storageTab("Vault", saved.Id)
+	elseif components.WorkerStorage then
+		storageTab("Storage", saved.Id)
+	end
+	if components.Storage then
+		storageTab(if components.WorkerStorage then "Colony Storage" else "Storage", nil)
+	end
+	if panelOpen and not isCraftingBench then
+		addTab("Building", panelOpen, function()
+			return ColonyStore.BuildingPanelId() == saved.Id
+		end)
+	end
+	if #tabs > 0 then
+		clickTargets[saved.Id] = { Tabs = tabs, Reach = getReach(saved) }
+		addClickDetector(model, saved.Id)
 	end
 end
 
 local function setHidden(character: Model, hidden: boolean)
 	local modifier = if hidden then 1 else 0
 	for _, descendant in character:GetDescendants() do
-		if descendant:IsA("BasePart") or descendant:IsA("Decal") then
+		if descendant:IsA("BasePart") then
+			descendant.LocalTransparencyModifier = modifier
+		elseif descendant:IsA("Decal") then
 			descendant.LocalTransparencyModifier = modifier
 		end
 	end
@@ -687,6 +724,34 @@ local function hideOthers()
 				hidden[character] = nil
 			end
 		end
+	end)
+end
+
+-- Closes a building's panels once the character walks out of its reach
+local function watchReach()
+	local elapsed = 0
+	RunService.Heartbeat:Connect(function(deltaTime)
+		elapsed += deltaTime
+		local current = ColonyStore.BuildingTabs()
+		if elapsed < CLICK_CHECK_INTERVAL or not current then
+			return
+		end
+		elapsed = 0
+		-- A redrawn model (e.g. after an upgrade) keeps the panels open; a removed one closes them
+		local model = ColonyStore.Models[current.Id]
+		local target = clickTargets[current.Id]
+		local distance = model and getCharacterDistance(model)
+		if not model or not target or (distance and distance > target.Reach) then
+			closeTabs()
+			return
+		end
+		-- Every panel was closed (X or Escape): drop the tab bar too
+		for _, tab in current.Tabs do
+			if tab.IsOpen() then
+				return
+			end
+		end
+		ColonyStore.BuildingTabs(nil)
 	end)
 end
 
@@ -739,6 +804,7 @@ function ColonyView.Start()
 			table.clear(looks)
 			table.clear(shownBuilt)
 			table.clear(noShadows)
+			table.clear(clickTargets)
 			local townHallBuilt = BuildingUnlocks.IsTownHallBuilt(buildings)
 			for _, saved in buildings do
 				createBuilding(saved, folder, townHallBuilt)
@@ -760,6 +826,7 @@ function ColonyView.Start()
 	end)
 
 	hideOthers()
+	watchReach()
 end
 
 return ColonyView

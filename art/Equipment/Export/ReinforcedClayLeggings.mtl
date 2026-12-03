@@ -1,0 +1,7 @@
+newmtl clay
+Kd 1 1 1
+map_Kd ../Textures/clay.png
+
+newmtl clayband
+Kd 1 1 1
+map_Kd ../Textures/clayband.png

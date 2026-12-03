@@ -90,9 +90,16 @@ local function getServerBag(ref: string): Bag?
 		return ColonyStore.Storage()
 	elseif kind == "Hut" and id then
 		return ColonyStore.HutStorage()[id]
+	elseif kind == "Vault" and id then
+		return ColonyStore.PrivateStorage()[id]
 	elseif kind == "Colonist" and id then
 		local colonist = ColonistStore.Get(tonumber(id))
 		return colonist and colonist.Carried
+	elseif kind == BagMoves.EQUIPMENT then
+		return ColonyStore.Equipment()
+	elseif kind == "Gear" and id then
+		local colonist = ColonistStore.Get(tonumber(id))
+		return colonist and colonist.Equipment
 	end
 	return nil
 end

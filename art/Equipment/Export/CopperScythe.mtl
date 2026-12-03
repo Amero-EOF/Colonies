@@ -1,0 +1,15 @@
+newmtl copper
+Kd 1 1 1
+map_Kd ../Textures/copper.png
+
+newmtl grip
+Kd 1 1 1
+map_Kd ../Textures/grip.png
+
+newmtl patina
+Kd 1 1 1
+map_Kd ../Textures/patina.png
+
+newmtl wood
+Kd 1 1 1
+map_Kd ../Textures/wood.png

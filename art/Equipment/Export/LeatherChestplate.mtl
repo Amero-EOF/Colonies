@@ -1,0 +1,11 @@
+newmtl iron
+Kd 1 1 1
+map_Kd ../Textures/iron.png
+
+newmtl leather
+Kd 1 1 1
+map_Kd ../Textures/leather.png
+
+newmtl leatherdark
+Kd 1 1 1
+map_Kd ../Textures/leatherdark.png

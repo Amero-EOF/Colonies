@@ -1,0 +1,6 @@
+{
+	"name": "ColoniesRecipes",
+	"tree": {
+		"$path": "RecipesPlugin.server.luau"
+	}
+}

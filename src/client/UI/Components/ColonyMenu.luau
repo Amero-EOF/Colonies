@@ -14,6 +14,7 @@ const ColonyTypes = require(Shared.Colony.ColonyTypes)
 const PlotData = require(Shared.Plot.PlotData)
 const ColonistStore = require(script.Parent.Parent.Parent.Colony.ColonistStore)
 const ColonyStore = require(script.Parent.Parent.Parent.Colony.ColonyStore)
+const ProfessionsPanel = require(script.Parent.ProfessionsPanel)
 const TownHallPanel = require(script.Parent.TownHallPanel)
 const WorkOrderList = require(script.Parent.WorkOrderList)
 const attributeSource = require(script.Parent.Parent.attributeSource)
@@ -25,7 +26,7 @@ const switch = vide.switch
 const indexes = vide.indexes
 const derive = vide.derive
 
-type Tab = "TownHall" | "Statistics" | "Colonists" | "Events" | "WorkOrders"
+type Tab = "TownHall" | "Statistics" | "Colonists" | "Events" | "WorkOrders" | "Professions"
 
 const TABS: { { Id: Tab, Name: string } } = {
 	{ Id = "TownHall", Name = "Town Hall" },
@@ -33,6 +34,7 @@ const TABS: { { Id: Tab, Name: string } } = {
 	{ Id = "Colonists", Name = "Colonists" },
 	{ Id = "Events", Name = "Events" },
 	{ Id = "WorkOrders", Name = "Work Orders" },
+	{ Id = "Professions", Name = "Professions" },
 }
 
 const TEXT_COLOR = Color3.new(1, 1, 1)
@@ -284,6 +286,7 @@ local function ColonyMenu(props: Props)
 		Colonists = ColonistsTab,
 		Events = EventsTab,
 		WorkOrders = WorkOrdersTab,
+		Professions = ProfessionsPanel,
 	}
 
 	return show(open, function()

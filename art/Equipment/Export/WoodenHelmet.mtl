@@ -1,0 +1,7 @@
+newmtl darkwood
+Kd 1 1 1
+map_Kd ../Textures/darkwood.png
+
+newmtl planks
+Kd 1 1 1
+map_Kd ../Textures/planks.png

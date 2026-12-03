@@ -11,9 +11,13 @@ const BuildingData = require(Shared.Buildings.BuildingData)
 const BuildingPlacement = require(Shared.Buildings.BuildingPlacement)
 const BuildingTypes = require(Shared.Buildings.BuildingTypes)
 const BuildingUnlocks = require(Shared.Buildings.BuildingUnlocks)
+const LogisticsData = require(Shared.Colony.LogisticsData)
 const PlotData = require(Shared.Plot.PlotData)
 const ColonyStore = require(script.Parent.Parent.Parent.Colony.ColonyStore)
+const BarbershopPanel = require(script.Parent.BarbershopPanel)
+const CraftingPanel = require(script.Parent.CraftingPanel)
 const FieldPanel = require(script.Parent.FieldPanel)
+const GranaryPanel = require(script.Parent.GranaryPanel)
 const WorkOrderList = require(script.Parent.WorkOrderList)
 const YardPanel = require(script.Parent.YardPanel)
 const attributeSource = require(script.Parent.Parent.attributeSource)
@@ -26,13 +30,24 @@ type BuildingId = BuildingTypes.BuildingId
 
 const UpgradeBuilding = Net:RemoteEvent("UpgradeBuilding")
 
+-- What a level of the Warehouse / Courier's Hut gives (LogisticsData), by building id
+const LOGISTICS_INFO: { [string]: (level: number) -> string } = {
+	Warehouse = function(level: number): string
+		local slots = LogisticsData.GetWarehouseSlots(level)
+		return `Adds {slots} storage slots, serves {LogisticsData.GetMaxCouriers(level)} Couriers`
+	end,
+	CourierHut = function(level: number): string
+		return `The Courier carries {LogisticsData.GetPackSlots(level)} slots`
+	end,
+}
+
 const TEXT_COLOR = Color3.new(1, 1, 1)
 const MUTED_COLOR = Color3.fromRGB(190, 190, 190)
 const TAB_COLOR = Color3.fromRGB(55, 55, 55)
 const SELECTED_TAB_COLOR = Color3.fromRGB(70, 90, 140)
 const WORK_ORDERS_HEIGHT = 260
 
-type Tab = "Building" | "WorkOrders" | "Field" | "Yard"
+type Tab = "Building" | "WorkOrders" | "Field" | "Yard" | "Crafting"
 
 -- Extra tabs some buildings get besides their own page
 const BUILDING_TABS: { [BuildingId]: { { Id: Tab, Name: string } } } = {
@@ -47,10 +62,6 @@ const BUILDING_TABS: { [BuildingId]: { { Id: Tab, Name: string } } } = {
 	ForesterHut = {
 		{ Id = "Building", Name = "Building" },
 		{ Id = "Yard", Name = "Trees" },
-	},
-	Mine = {
-		{ Id = "Building", Name = "Building" },
-		{ Id = "Yard", Name = "Rocks" },
 	},
 }
 
@@ -85,7 +96,8 @@ local function button(name: string, layoutOrder: number, color: Color3, props: {
 end
 
 -- Upgrade and move panel for any building besides the Town Hall and Spire, opened from its Manage prompt.
--- The Builder's Hut also gets a Work Orders tab, the Farmer's Hut a Field tab.
+-- The Builder's Hut also gets a Work Orders tab, the Farmer's Hut a Field tab, the Workshop a
+-- Crafting tab, the Granary its preferred food picker, the Barbershop its haircut picker.
 local function BuildingPanel(props: Props)
 	local townHallLevel = attributeSource("TownHallLevel")
 
@@ -164,7 +176,8 @@ local function BuildingPanel(props: Props)
 			}),
 
 			line(function()
-				return `{BuildingData[id()].Name} - level {level()}/{BuildingUnlocks.BUILDING_MAX_LEVEL}`
+				local cap = BuildingUnlocks.GetLevelCap(id())
+				return `{BuildingData[id()].Name} - level {level()}/{cap}`
 			end, 1),
 			show(function()
 				return BUILDING_TABS[id()] ~= nil
@@ -225,6 +238,27 @@ local function BuildingPanel(props: Props)
 			end),
 
 			show(function()
+				return LOGISTICS_INFO[id()] ~= nil and onBuildingTab()
+			end, function()
+				return line(function()
+					local getInfo = LOGISTICS_INFO[id()]
+					return if getInfo then getInfo(math.max(level(), 1)) else ""
+				end, 4, MUTED_COLOR)
+			end),
+
+			show(function()
+				return id() == "Granary" and onBuildingTab()
+			end, function()
+				return GranaryPanel(5)
+			end),
+
+			show(function()
+				return id() == "Barbershop" and onBuildingTab()
+			end, function()
+				return BarbershopPanel(5)
+			end),
+
+			show(function()
 				return tab() == "WorkOrders"
 			end, function()
 				return WorkOrderList(5, WORK_ORDERS_HEIGHT)
@@ -240,6 +274,12 @@ local function BuildingPanel(props: Props)
 				return tab() == "Yard"
 			end, function()
 				return YardPanel(id, 5)
+			end),
+
+			show(function()
+				return tab() == "Crafting"
+			end, function()
+				return CraftingPanel(5)
 			end),
 
 			create("Frame")({
@@ -276,7 +316,7 @@ local function BuildingPanel(props: Props)
 				button("Move", 2, Color3.fromRGB(90, 90, 60), {
 					Text = "Move",
 					Activated = function()
-						local current = id()
+						local current: BuildingId = id()
 						ColonyStore.BuildingPanelId(nil)
 						props.OnMove(current)
 					end,

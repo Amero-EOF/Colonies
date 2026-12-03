@@ -3,14 +3,16 @@
 const Players = game:GetService("Players")
 const ReplicatedStorage = game:GetService("ReplicatedStorage")
 const RunService = game:GetService("RunService")
-const UserInputService = game:GetService("UserInputService")
 
 const Packages = ReplicatedStorage.Packages
+const Colony = script.Parent.Parent.Parent.Colony
 const Shared = ReplicatedStorage.Shared
 
 const vide = require(Packages.vide)
 const Net = require(Packages.Net)
 const ResourceData = require(Shared.Resources.ResourceData)
+const ClickTargets = require(Colony.ClickTargets)
+const NodeView = require(Colony.NodeView)
 
 const create = vide.create
 const source = vide.source
@@ -21,40 +23,13 @@ type Props = {
 	Enabled: () -> boolean,
 }
 
-const RAY_LENGTH = 500
 const MESSAGE_TIME = 2
 -- A little extra reach so the server, not the client, decides edge cases
 const RANGE_TOLERANCE = 2
+-- Seconds between wobbles of the node while it's being broken
+const WOBBLE_INTERVAL = 0.45
 
 const player = Players.LocalPlayer
-
-local function isGatherInput(input: InputObject): boolean
-	return input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch
-end
-
--- The resource node under a screen position, if any
-local function findNode(position: Vector3): Model?
-	local wilds = workspace:FindFirstChild("Wilds")
-	local nodes = wilds and wilds:FindFirstChild("Nodes")
-	if not nodes then
-		return nil
-	end
-
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { nodes }
-
-	local ray = workspace.CurrentCamera:ScreenPointToRay(position.X, position.Y)
-	local result = workspace:Raycast(ray.Origin, ray.Direction * RAY_LENGTH, params)
-
-	local hit: Instance? = result and result.Instance
-	while hit and hit.Parent ~= nodes do
-		hit = hit.Parent
-	end
-
-	return if hit and hit:IsA("Model") then hit else nil
-end
 
 local function isInRange(node: Model): boolean
 	local character = player.Character
@@ -67,14 +42,15 @@ local function isInRange(node: Model): boolean
 	return Vector2.new(offset.X, offset.Z).Magnitude <= ResourceData.GATHER_RANGE + RANGE_TOLERANCE
 end
 
--- Hold the mouse (or a touch) on a tree, rock or bush to gather it
+-- Click (or tap) a nearby tree, rock or bush to gather it with the best tool in the inventory;
+-- walking out of range cancels
 local function Gathering(props: Props)
 	local progress = source(0)
 	local gathering = source(false)
 	local message = source("")
 
 	local target: Model? = nil
-	local holding = false
+	local lastWobble = 0
 	local started = 0
 	local duration = 0
 	-- Bumped whenever a gather ends so late server replies are ignored
@@ -111,19 +87,16 @@ local function Gathering(props: Props)
 		end)
 	end
 
-	local function begin(position: Vector3)
-		local node = findNode(position)
-		if not node then
+	local function begin(node: Model)
+		if target == node then
 			return
 		end
-
-		holding = true
-		stop()
+		cancel()
 		local thisAttempt = attempt
 
 		task.spawn(function()
 			local ok, result = Net:Invoke("BeginGather", node)
-			if thisAttempt ~= attempt or not holding then
+			if thisAttempt ~= attempt then
 				if ok then
 					Net:RemoteEvent("CancelGather"):FireServer()
 				end
@@ -137,6 +110,7 @@ local function Gathering(props: Props)
 
 			target = node
 			started = os.clock()
+			lastWobble = 0
 			duration = result
 			gathering(true)
 		end)
@@ -149,32 +123,33 @@ local function Gathering(props: Props)
 				return
 			end
 
-			if not holding or not node.Parent or not isInRange(node) then
+			if not node.Parent or not isInRange(node) then
 				cancel()
 				return
 			end
 
-			local alpha = (os.clock() - started) / duration
+			local now = os.clock()
+			if now - lastWobble >= WOBBLE_INTERVAL then
+				lastWobble = now
+				NodeView.Wobble(node)
+			end
+
+			local alpha = (now - started) / duration
 			progress(math.min(alpha, 1))
 			if alpha >= 1 then
 				finish()
 			end
 		end),
-
-		UserInputService.InputBegan:Connect(function(input, gameProcessed)
-			if not gameProcessed and props.Enabled() and isGatherInput(input) then
-				begin(input.Position)
-			end
-		end),
-
-		UserInputService.InputEnded:Connect(function(input)
-			if isGatherInput(input) then
-				holding = false
-			end
-		end),
 	}
 
+	local disconnectClick = ClickTargets.OnNode(function(node)
+		if props.Enabled() then
+			begin(node)
+		end
+	end)
+
 	cleanup(function()
+		disconnectClick()
 		for _, connection in connections do
 			connection:Disconnect()
 		end

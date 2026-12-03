@@ -1,0 +1,6 @@
+{
+	"name": "ColoniesBuildingCosts",
+	"tree": {
+		"$path": "BuildingCostsPlugin.server.luau"
+	}
+}

@@ -15,21 +15,30 @@ const ColonyStore = require(script.Parent.Parent.Colony.ColonyStore)
 const attributeSource = require(script.Parent.attributeSource)
 const BuildMenu = require(Components.BuildMenu)
 const BuildingPanel = require(Components.BuildingPanel)
+const BuildingTabs = require(Components.BuildingTabs)
 const BuildingPlacement = require(Components.BuildingPlacement)
 const Clock = require(Components.Clock)
+const Wallet = require(Components.Wallet)
 const ColonistDialogue = require(Components.ColonistDialogue)
 const ColonistPanel = require(Components.ColonistPanel)
 const ColonyMenu = require(Components.ColonyMenu)
 const FamilyTree = require(Components.FamilyTree)
+const Fishing = require(Components.Fishing)
 const NamePrompt = require(Components.NamePrompt)
 const Gathering = require(Components.Gathering)
+const DurabilityPopup = require(Components.DurabilityPopup)
+const Hotbar = require(Components.Hotbar)
 const Inventory = require(Components.Inventory)
 const MailboxPanel = require(Components.MailboxPanel)
+const CraftingWindow = require(Components.CraftingWindow)
+const ProfessionsWindow = require(Components.ProfessionsWindow)
 const MerchantShop = require(Components.MerchantShop)
+const StormboatShop = require(Components.StormboatShop)
 const SpireMenu = require(Components.SpireMenu)
 const StoragePanel = require(Components.StoragePanel)
 const TeleportHud = require(Components.TeleportHud)
 const WorkScrollPanel = require(Components.WorkScrollPanel)
+const ItemCompassPanel = require(Components.ItemCompassPanel)
 const ZoneBanner = require(Components.ZoneBanner)
 const Notifications = require(Components.Notifications)
 const RaidHud = require(Components.RaidHud)
@@ -48,23 +57,27 @@ local function App()
 	local moving = source(nil :: BuildingId?)
 
 	-- The building the ghost is placing: whatever is being moved, or on a new colony (once
-	-- it's named) the first building, the Builder's Hut
+	-- it's named) the first building, the Workshop
 	local placingId = function(): BuildingId?
 		if not ColonyStore.Loaded() or ColonyStore.Name() == nil then
 			return nil
 		end
-		local isNewColony = ColonyStore.GetBuilding("BuilderHut") == nil
+		local isNewColony = ColonyStore.GetBuilding("Workshop") == nil
+			and ColonyStore.GetBuilding("BuilderHut") == nil
 			and ColonyStore.GetBuilding("TownHall") == nil
-		return moving() or (if isNewColony then "BuilderHut" else nil)
+		return moving() or (if isNewColony then "Workshop" else nil)
 	end
 
 	local placing = function()
 		return placingId() ~= nil
 	end
+	vide.effect(function()
+		ColonyStore.Placing(placing())
+	end)
 
 	-- One constructor per building so switching between buildings rebuilds the ghost
 	local ghosts = {}
-	for id in BuildingData do
+	for id: BuildingTypes.BuildingId in BuildingData do
 		ghosts[id] = function()
 			local saved = ColonyStore.GetBuilding(id)
 			local original = ColonyStore.Models[id]
@@ -77,6 +90,11 @@ local function App()
 				OnPlaced = function()
 					moving(nil)
 				end,
+				OnCancel = if moving() == id
+					then function()
+						moving(nil)
+					end
+					else nil,
 			})
 		end
 	end
@@ -107,6 +125,16 @@ local function App()
 			end,
 		}),
 
+		Fishing({
+			Enabled = function()
+				return not placing()
+			end,
+		}),
+
+		DurabilityPopup(),
+
+		Hotbar(),
+
 		Inventory(),
 
 		StoragePanel(),
@@ -129,6 +157,8 @@ local function App()
 
 		Clock(),
 
+		Wallet(),
+
 		ZoneBanner(),
 
 		Notifications(),
@@ -147,9 +177,20 @@ local function App()
 
 		MerchantShop(),
 
+		StormboatShop(),
+
 		MailboxPanel(),
 
+		CraftingWindow(),
+
+		ProfessionsWindow(),
+
 		WorkScrollPanel(),
+
+		ItemCompassPanel(),
+
+		-- Above the building panels so it draws on top
+		BuildingTabs(),
 
 		-- Dev-only, opened by the `creative` Cmdr command
 		CreativeMenu(),
@@ -171,19 +212,23 @@ local function App()
 				Name = "PlacementHint",
 				AnchorPoint = Vector2.new(0.5, 0),
 				Position = UDim2.new(0.5, 0, 0, 16),
-				Size = UDim2.fromOffset(460, 36),
+				Size = UDim2.new(0.9, 0, 0, 36),
 				BackgroundColor3 = Color3.fromRGB(30, 30, 30),
 				BackgroundTransparency = 0.2,
 				TextColor3 = Color3.new(1, 1, 1),
 				TextScaled = true,
 				Text = function()
-					local id = placingId()
+					local id: BuildingTypes.BuildingId? = placingId()
 					local name = if id then BuildingData[id].Name else ""
+					if UserInputService.TouchEnabled then
+						return `Place your {name}: tap the ground to move it`
+					end
 					local cancel = if moving() then ", Q to cancel" else ""
 					return `Place your {name}: click to place, R to rotate{cancel}`
 				end,
 
 				create("UICorner")({}),
+				create("UISizeConstraint")({ MaxSize = Vector2.new(460, 36) }),
 			})
 		end),
 	})

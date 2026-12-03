@@ -10,6 +10,7 @@ const Net = require(Packages.Net)
 const BuildingData = require(Shared.Buildings.BuildingData)
 const BuildingUnlocks = require(Shared.Buildings.BuildingUnlocks)
 const BagMoves = require(Shared.Inventory.BagMoves)
+const EquipmentData = require(Shared.Equipment.EquipmentData)
 const ColonistData = require(Shared.Colonist.ColonistData)
 const ColonistTypes = require(Shared.Colonist.ColonistTypes)
 const Conversation = require(Shared.Colonist.Conversation)
@@ -200,6 +201,10 @@ end
 -- Housing buildings a colonist could move into, as "Id:freeBeds" entries (a string so it only changes on real changes)
 local function getHomeChoices(colonist: Colonist): string
 	local entries = {}
+	-- Workers of a workplace with Quarters live there
+	if colonist.Workplace and BuildingData[colonist.Workplace].Components.Quarters then
+		return ""
+	end
 	for _, saved in ColonyStore.Buildings() do
 		local housing = BuildingData[saved.Id].Components.Housing
 		if
@@ -335,7 +340,7 @@ local function ColonistPanel()
 				label(function()
 					local c = current()
 					local age = if c.Age == "Child" then "Child" else "Adult"
-					return `{c.Gender} {age}  -  {c.Job or (if c.Age == "Child"
+					return `{age}  -  {c.Job or (if c.Age == "Child"
 						then "Too young to work"
 						else "Unemployed")}`
 				end, 2, { TextColor3 = MUTED_COLOR }),
@@ -438,6 +443,20 @@ local function ColonistPanel()
 					end,
 				}),
 
+				-- Armor and the job's tool (they wear down; the job's tool makes work faster)
+				label("Equipment", 22, { TextSize = 17 }),
+				BagGrid.BagGrid({
+					Name = "Equipment",
+					LayoutOrder = 23,
+					Columns = 5,
+					Bag = function()
+						return current().Equipment
+					end,
+					Placeholders = EquipmentData.SLOT_NAMES,
+					Ref = function(): string?
+						return BagMoves.GearRef(current().Id)
+					end,
+				}),
 				label("Inventory", 24, { TextSize = 17 }),
 				BagGrid.BagGrid({
 					Name = "Carried",

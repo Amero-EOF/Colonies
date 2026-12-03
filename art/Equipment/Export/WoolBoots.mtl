@@ -1,0 +1,7 @@
+newmtl wool
+Kd 1 1 1
+map_Kd ../Textures/wool.png
+
+newmtl wooldark
+Kd 1 1 1
+map_Kd ../Textures/wooldark.png

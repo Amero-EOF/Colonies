@@ -135,7 +135,9 @@ local function defendTask()
 				agent.Status = "Fighting raiders"
 				Agent.SetAction(agent, "Attack", target, now)
 				if now >= board.NextSwing then
-					board.NextSwing = now + RaidData.GUARD_ATTACK_INTERVAL
+					-- A sword swings faster
+					board.NextSwing = now
+						+ RaidData.GUARD_ATTACK_INTERVAL / Tasks.UseTool(agent, "Sword")
 					Raiders.Engage(raider, colonist.Id)
 					if Raiders.Damage(raid, raider, Guard.GetDamage(agent)) then
 						board.RaiderId = nil

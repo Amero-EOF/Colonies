@@ -12,6 +12,7 @@ const BuildingUnlocks = require(Shared.Buildings.BuildingUnlocks)
 const PlotData = require(Shared.Plot.PlotData)
 const SpireData = require(Shared.Spire.SpireData)
 const WildAreaData = require(Shared.Wilds.WildAreaData)
+const WildTerrain = require(Shared.Wilds.WildTerrain)
 const ColonyController = require(Systems.Colony.ColonyController)
 
 type WildAreaInfo = WildAreaData.WildAreaInfo
@@ -30,7 +31,6 @@ type Travel = {
 
 const ARRIVAL_HEIGHT = 4
 -- Keep arrivals this far from the area's edge and from resource nodes
-const EDGE_MARGIN = 32
 const NODE_CLEARANCE = 10
 const ARRIVAL_ATTEMPTS = 20
 -- Seconds to let the landed position replicate before checking it
@@ -55,37 +55,26 @@ local function getRoot(player: Player): BasePart?
 	return if root and root:IsA("BasePart") then root else nil
 end
 
--- A random clear spot on the area's ground, or nil if the area isn't built
+-- A random clear spot in the area's arrival camp, or nil if the area isn't built
 local function getRandomArrival(area: WildAreaInfo): CFrame?
+	local layout = WildTerrain.GetLayout(area)
+	if not layout then
+		return nil
+	end
+
 	local wilds = workspace:FindFirstChild("Wilds")
-	local areaFolder = wilds and wilds:FindFirstChild(area.Id)
-	local ground = areaFolder and areaFolder:FindFirstChild("Ground")
-	if not ground then
-		return nil
-	end
-
-	local parts = {}
-	for _, part in ground:GetChildren() do
-		if part:IsA("BasePart") then
-			table.insert(parts, part)
-		end
-	end
-	if #parts == 0 then
-		return nil
-	end
-
 	local overlapParams = OverlapParams.new()
 	overlapParams.FilterType = Enum.RaycastFilterType.Include
 	overlapParams.FilterDescendantsInstances = { wilds and wilds:FindFirstChild("Nodes") or {} }
 
 	local fallback: CFrame? = nil
 	for _ = 1, ARRIVAL_ATTEMPTS do
-		local part = parts[math.random(#parts)]
-		local halfX = math.max(part.Size.X / 2 - EDGE_MARGIN, 0)
-		local halfZ = math.max(part.Size.Z / 2 - EDGE_MARGIN, 0)
-		local x = (math.random() * 2 - 1) * halfX
-		local z = (math.random() * 2 - 1) * halfZ
-		local cframe = part.CFrame * CFrame.new(x, part.Size.Y / 2 + ARRIVAL_HEIGHT, z)
+		local angle = math.random() * 2 * math.pi
+		local distance = math.sqrt(math.random()) * math.max(area.CampRadius - NODE_CLEARANCE, 0)
+		local x = area.Camp.X + math.cos(angle) * distance
+		local z = area.Camp.Y + math.sin(angle) * distance
+		local cframe =
+			CFrame.new(WildTerrain.ToWorld(layout, x, z) + Vector3.new(0, ARRIVAL_HEIGHT, 0))
 		fallback = fallback or cframe
 
 		if

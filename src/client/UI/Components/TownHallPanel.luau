@@ -81,7 +81,7 @@ local function TownHallPanel(props: Props)
 		local townHall = ColonyStore.GetBuilding("TownHall")
 		if not townHall or not townHall.Placement then
 			return false,
-				if BuildingUnlocks.IsUnlocked("TownHall", level(), builderHutLevel)
+				if BuildingUnlocks.IsUnlocked("TownHall", level(), builderHutLevel, 1)
 					then "Place it from the Build menu"
 					else BuildingUnlocks.GetLockReason("TownHall")
 		end

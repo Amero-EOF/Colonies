@@ -12,6 +12,7 @@ type SavedBuilding = ColonyTypes.SavedBuilding
 type WorkOrder = ColonyTypes.WorkOrder
 
 const GRID_SIZE = 4
+const TOUCH_TOLERANCE = 0.1
 
 const BuildingPlacement = {}
 
@@ -83,8 +84,10 @@ function BuildingPlacement.Overlaps(
 	local aSize = getRotatedSize(aFootprint, a.Rotation)
 	local bSize = getRotatedSize(bFootprint, b.Rotation)
 
-	return math.abs(a.X - b.X) < (aSize.X + bSize.X) / 2
-		and math.abs(a.Z - b.Z) < (aSize.Y + bSize.Y) / 2
+	-- Footprints come from GetExtentsSize and positions from CFrame math, so buildings sitting
+	-- flush can read as overlapping by a hair; only overlaps deeper than TOUCH_TOLERANCE count
+	return math.abs(a.X - b.X) < (aSize.X + bSize.X) / 2 - TOUCH_TOLERANCE
+		and math.abs(a.Z - b.Z) < (aSize.Y + bSize.Y) / 2 - TOUCH_TOLERANCE
 end
 
 -- Placement of a world CFrame on the plot
@@ -155,7 +158,7 @@ function BuildingPlacement.GetReach(id: BuildingId, level: number): (Vector2, Ve
 		local minX, maxX = -footprint.X / 2, footprint.X / 2
 		local minZ, maxZ = -footprint.Y / 2, footprint.Y / 2
 		local other = 1
-		while BuildingModels.HasModel(id, other) do
+		while BuildingModels.HasLevel(id, other) do
 			if other ~= level then
 				local size = BuildingModels.GetFootprint(id, other)
 				local offset = BuildingModels.GetLevelOffset(id, level, other)

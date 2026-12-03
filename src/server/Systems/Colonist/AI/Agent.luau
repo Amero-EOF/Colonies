@@ -77,10 +77,12 @@ local function setMotion(agent: Agent, motion: Motion)
 	agent.Context.ChangedMotions[agent.Colonist.Id] = motion
 end
 
-local function getSpeed(agent: Agent): number
-	return if agent.Colonist.Age == "Child"
+local function getSpeed(agent: Agent, now: number): number
+	local base = if agent.Colonist.Age == "Child"
 		then ColonistData.CHILD_WALK_SPEED
 		else ColonistData.WALK_SPEED
+	local boost = agent.Colonist.SpeedBoost
+	return if boost and boost.Until > now then base * (1 + boost.Amount) else base
 end
 
 -- Walks to a plot-local point around buildings; `action` plays once it arrives
@@ -89,7 +91,7 @@ function Agent.WalkTo(agent: Agent, target: Vector3, action: Action, lookAt: Vec
 	setMotion(agent, {
 		Id = agent.Colonist.Id,
 		Path = Navigation.FindPath(agent.Context.Grid, from, target),
-		Speed = getSpeed(agent),
+		Speed = getSpeed(agent, now),
 		StartTime = now,
 		Action = action,
 		LookAt = lookAt,
@@ -116,11 +118,16 @@ function Agent.RunTo(
 	})
 end
 
--- Stops where it is and plays `action`
-function Agent.SetAction(agent: Agent, action: Action, lookAt: Vector3?, now: number)
+-- Stops where it is and plays `action` (at `pose` when given, e.g. lying in a bed)
+function Agent.SetAction(agent: Agent, action: Action, lookAt: Vector3?, now: number, pose: CFrame?)
 	local position = Agent.GetPosition(agent, now)
 	local motion = agent.Motion
-	if motion.Speed == 0 and motion.Action == action and motion.LookAt == lookAt then
+	if
+		motion.Speed == 0
+		and motion.Action == action
+		and motion.LookAt == lookAt
+		and motion.Pose == pose
+	then
 		return
 	end
 	setMotion(agent, {
@@ -130,6 +137,7 @@ function Agent.SetAction(agent: Agent, action: Action, lookAt: Vector3?, now: nu
 		StartTime = now,
 		Action = action,
 		LookAt = lookAt,
+		Pose = pose,
 	})
 end
 
